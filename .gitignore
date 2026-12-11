@@ -1,0 +1,14 @@
+.DS_Store
+.build/
+.swiftpm/
+MacVise.app/
+releases/
+/macvise/
+*.dmg
+*.pkg
+*.zip
+MacViseApp
+test_appkit
+test_swiftui
+test_swiftui_state
+.env
