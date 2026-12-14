@@ -1,9 +1,9 @@
-name: Build MacVise Rust Beta (macOS, Windows & Linux)
+name: Build MacVise Rust Beta (macOS ARM64, Windows x64, Linux amd64 & ARM64)
 
 on:
   push:
     tags:
-      - 'v*'
+      - 'v3*'
   workflow_dispatch:
 
 permissions:
@@ -16,11 +16,13 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: ''
-          - platform: ubuntu-22.04
-            args: ''
+            args: '--bundles dmg'
           - platform: windows-latest
-            args: ''
+            args: '--bundles nsis'
+          - platform: ubuntu-22.04
+            args: '--bundles deb,appimage'
+          - platform: ubuntu-24.04-arm
+            args: '--bundles deb'
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -28,7 +30,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install Linux system dependencies
-        if: matrix.platform == 'ubuntu-22.04'
+        if: startsWith(matrix.platform, 'ubuntu')
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
@@ -47,13 +49,17 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: src-tauri
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-beta.1' }}
-          releaseName: 'MacVise Rust Beta ${{ startsWith(github.ref, ''refs/tags/'') && github.ref_name || ''v3.0.0-beta.1'' }}'
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-beta.2' }}
+          releaseName: 'MacVise Rust Beta ${{ startsWith(github.ref, ''refs/tags/'') && github.ref_name || ''v3.0.0-beta.2'' }}'
           releaseBody: |
             ### 🦀 MacVise v3 Beta — Moteur 100 % Rust (Tauri 2)
-            - Un seul code natif **100 % Rust pur** (`russh`, `russh-sftp`, `suppaftp`, `rustls`, `AES-256-GCM`) pour **macOS, Windows et Linux**.
-            - Zéro Electron, zéro OpenSSL/C, binaire ultra-léger (~10 Mo) et consommation RAM divisée par 5.
-            - ⚠️ Version **Bêta** : les versions production macOS/Windows/Linux restent disponibles sur https://macvise.fr.
+            - Un seul code natif **100 % Rust pur** (`russh`, `russh-sftp`, `suppaftp`, `rustls`, `AES-256-GCM`) — zéro Electron, ~10 Mo.
+
+            ### 📦 Quel fichier télécharger ?
+            - **macOS (Apple Silicon M1–M4)** → `*_aarch64.dmg`
+            - **Windows 10 / 11 (64-bit)** → `*_x64-setup.exe`
+            - **Linux Intel / AMD (Debian, Ubuntu, Mint…)** → `*_amd64.deb` ou `*_amd64.AppImage`
+            - **Linux ARM64 (VM sur Mac M1–M4, Raspberry Pi)** → `*_arm64.deb`
           releaseDraft: false
           prerelease: true
           args: ${{ matrix.args }}

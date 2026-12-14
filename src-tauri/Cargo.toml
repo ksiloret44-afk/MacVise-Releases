@@ -1,6 +1,6 @@
 [package]
 name = "macvise-rust"
-version = "3.0.0-beta.1"
+version = "3.0.0-beta.2"
 description = "MacVise Rust Beta — Client SSH, SFTP, FTPS & FTP natif 100% Rust (Tauri 2)"
 authors = ["MacVise"]
 edition = "2021"
