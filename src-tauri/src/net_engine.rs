@@ -1,11 +1,7 @@
 use crate::store::MacViseStore;
-use async_trait::async_trait;
-use async_std::io::ReadExt as AsyncStdReadExt;
-use russh::client::{self, Handle};
+use russh::client::{self, AuthResult, Handle};
+use russh::keys::{load_secret_key, PrivateKeyWithHashAlg, PublicKeyOrCertificate};
 use russh::ChannelMsg;
-use russh_keys::key::PrivateKeyWithHashAlg;
-use russh_keys::ssh_key::PublicKey;
-use russh_keys::PublicKeyBase64;
 use russh_sftp::client::SftpSession;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -13,9 +9,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
-use suppaftp::{AsyncFtpStream, AsyncRustlsConnector, AsyncRustlsFtpStream};
+use suppaftp::tokio::{AsyncFtpStream, AsyncRustlsConnector, AsyncRustlsFtpStream};
 use suppaftp::types::FileType;
 use tauri::{AppHandle, Emitter};
+use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, Mutex};
 use uuid::Uuid;
@@ -39,16 +36,19 @@ struct ClientHandler {
     app: AppHandle,
 }
 
-#[async_trait]
 impl client::Handler for ClientHandler {
     type Error = russh::Error;
 
     async fn check_server_key(
         &mut self,
-        server_public_key: &PublicKey,
+        server_public_key: &PublicKeyOrCertificate,
     ) -> Result<bool, Self::Error> {
         let mut hasher = Sha256::new();
-        hasher.update(server_public_key.public_key_bytes());
+        let key_bytes = server_public_key
+            .public_key()
+            .to_bytes()
+            .unwrap_or_default();
+        hasher.update(&key_bytes);
         let fp = hex::encode(hasher.finalize());
         match self.store.get_known_host(&self.host_id) {
             None => {
@@ -222,7 +222,7 @@ impl NetEngine {
                     .dangerous()
                     .with_custom_certificate_verifier(Arc::new(NoCertVerify))
                     .with_no_client_auth();
-                let connector = AsyncRustlsConnector::from(futures_rustls::TlsConnector::from(Arc::new(tls_cfg)));
+                let connector = AsyncRustlsConnector::from(suppaftp::tokio_rustls::TlsConnector::from(Arc::new(tls_cfg)));
                 stream = stream
                     .into_secure(connector, &host)
                     .await
@@ -279,17 +279,24 @@ impl NetEngine {
                 Path::new(&key_path).to_path_buf()
             };
             let pass = if secret.is_empty() { None } else { Some(secret.as_str()) };
-            let kp = russh_keys::load_secret_key(&expanded, pass)
+            let kp = load_secret_key(&expanded, pass)
                 .map_err(|e| format!("Impossible de lire la clé privée : {}", e))?;
-            session
-                .authenticate_publickey(&username, PrivateKeyWithHashAlg::new(Arc::new(kp), None).map_err(|e| e.to_string())?)
+            let best_hash = session
+                .best_supported_rsa_hash()
                 .await
-                .map_err(|e| format!("Auth clé SSH échouée : {}", e))?
+                .ok()
+                .flatten()
+                .flatten();
+            let res = session
+                .authenticate_publickey(&username, PrivateKeyWithHashAlg::new(Arc::new(kp), best_hash))
+                .await
+                .map_err(|e| format!("Auth clé SSH échouée : {}", e))?;
+            matches!(res, AuthResult::Success)
         } else {
-            let pw_ok = session
-                .authenticate_password(&username, &secret)
-                .await
-                .unwrap_or(false);
+            let pw_ok = matches!(
+                session.authenticate_password(&username, &secret).await,
+                Ok(AuthResult::Success)
+            );
             if pw_ok {
                 true
             } else {
@@ -447,12 +454,12 @@ impl NetEngine {
                 FtpBackend::Plain(c) => {
                     let mut stream = c.retr_as_stream(remote_path).await.map_err(|e| format!("Lecture FTP échouée : {}", e))?;
                     stream.read_to_end(&mut buf).await.map_err(|e| e.to_string())?;
-                    c.finalize_retr_stream(stream).await.map_err(|e| e.to_string())?;
+                    stream.finish().await.map_err(|e| e.to_string())?;
                 }
                 FtpBackend::Tls(c) => {
                     let mut stream = c.retr_as_stream(remote_path).await.map_err(|e| format!("Lecture FTPS échouée : {}", e))?;
                     stream.read_to_end(&mut buf).await.map_err(|e| e.to_string())?;
-                    c.finalize_retr_stream(stream).await.map_err(|e| e.to_string())?;
+                    stream.finish().await.map_err(|e| e.to_string())?;
                 }
             }
             return Ok(buf);
