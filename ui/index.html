@@ -1,0 +1,674 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="obsidian" data-appearance="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MacVise Rust (Beta)</title>
+  <link rel="icon" type="image/png" href="icon.png" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.min.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- Écran de connexion & Profils (miroir macOS) -->
+  <div id="loginView" class="login-shell">
+    <aside class="login-sidebar">
+      <div class="brand">
+        <img src="icon.png" alt="MacVise" class="brand-icon" />
+        <div>
+          <div class="brand-name">MacVise</div>
+          <div class="brand-sub" id="versionBadge">v3.0.0-beta.1 · Rust 🦀</div>
+        </div>
+      </div>
+
+      <div class="search-wrap">
+        <input id="profileSearch" type="text" placeholder="🔍 Rechercher un serveur…" />
+      </div>
+
+      <div class="side-header">
+        <span>PROFILS SERVEURS</span>
+        <button id="btnNewProfile" class="icon-btn" title="Nouveau serveur">+</button>
+      </div>
+      <div id="profilesList" class="profiles-list"></div>
+
+      <div class="side-footer-actions">
+        <button id="btnOpenKeyManager" class="side-action-btn" title="Générateur de clés SSH (Ed25519 / RSA)">🔑 Clés</button>
+        <button id="btnOpenVault" class="side-action-btn" title="Import FileZilla / SSH / Coffre .macvise">📦 Import</button>
+        <button id="btnOpenWizard" class="side-action-btn" title="Relancer l'assistant">✨ Assistant</button>
+        <button id="btnOpenSettingsLogin" class="side-action-btn" title="Réglages">⚙️ Réglages</button>
+        <button id="btnCheckUpdateLogin" class="side-action-btn" title="Vérifier les mises à jour">⬇️ MAJ</button>
+      </div>
+    </aside>
+
+    <main class="login-main">
+      <div class="login-card">
+        <div class="login-card-head">
+          <div>
+            <h2 id="formTitle">Connexion SSH / SFTP</h2>
+            <p class="muted">Client SSH/SFTP sécurisé · Chiffrement natif Linux Secret Service</p>
+          </div>
+          <div class="color-dots" id="colorDots">
+            <button type="button" class="cdot active" data-color="cyan" style="background:#38bdf8" title="Cyan"></button>
+            <button type="button" class="cdot" data-color="green" style="background:#22c55e" title="Vert"></button>
+            <button type="button" class="cdot" data-color="pink" style="background:#ff38d1" title="Rose"></button>
+            <button type="button" class="cdot" data-color="orange" style="background:#fb923c" title="Orange"></button>
+            <button type="button" class="cdot" data-color="purple" style="background:#a855f7" title="Violet"></button>
+            <button type="button" class="cdot" data-color="red" style="background:#ef4444" title="Rouge"></button>
+          </div>
+        </div>
+
+        <div class="section-box">
+          <div class="section-label">SERVEUR</div>
+          <div class="form-grid">
+            <div class="field-row">
+              <div class="field grow">
+                <label>Protocole</label>
+                <select id="fProtocol" class="select-input">
+                  <option value="sftp">SSH / SFTP (port 22)</option>
+                  <option value="ftps">FTPS — FTP sécurisé TLS (port 21)</option>
+                  <option value="ftp">FTP classique — non chiffré (port 21)</option>
+                </select>
+              </div>
+              <div class="field grow">
+                <label>Nom du profil</label>
+                <input id="fName" type="text" placeholder="ex: Mon Serveur" />
+              </div>
+            </div>
+            <div id="ftpWarnBanner" class="muted hidden" style="color:#fb923c">⚠️ FTP classique non chiffré — préférez FTPS (TLS) ou SFTP si disponible.</div>
+            <div class="field-row">
+              <div class="field grow">
+                <label>Hôte / Adresse IP</label>
+                <input id="fHost" type="text" placeholder="ex: 192.168.1.42" />
+              </div>
+              <div class="field port-field">
+                <label>Port</label>
+                <input id="fPort" type="number" value="22" min="1" max="65535" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="section-box">
+          <div class="section-label">AUTHENTIFICATION</div>
+          <div class="form-grid">
+            <div class="field-row">
+              <div class="field grow">
+                <label>Utilisateur</label>
+                <input id="fUser" type="text" placeholder="root" value="root" />
+              </div>
+              <div class="field grow">
+                <label>Méthode</label>
+                <select id="fAuth" class="select-input">
+                  <option value="password">Mot de passe</option>
+                  <option value="key">Clé privée SSH</option>
+                </select>
+              </div>
+            </div>
+            <div class="field hidden" id="keyPathWrap">
+              <label>Clé privée SSH</label>
+              <div class="field-row">
+                <input id="fKeyPath" type="text" placeholder="~/.ssh/id_ed25519" class="grow" />
+                <button id="btnPickKey" class="btn-secondary" type="button">Parcourir…</button>
+              </div>
+            </div>
+            <div class="field-row">
+              <div class="field grow">
+                <label id="pwdLabel">Mot de passe</label>
+                <input id="fPassword" type="password" placeholder="••••••••" />
+              </div>
+              <div class="field" style="width:140px">
+                <label>Code 2FA / OTP</label>
+                <input id="fOtp" type="text" placeholder="Optionnel" />
+              </div>
+            </div>
+            <div class="field">
+              <label>Bastion / Jump Host (-J, optionnel)</label>
+              <input id="fJumpHost" type="text" placeholder="ex: user@bastion.exemple.fr:22" />
+            </div>
+            <label class="checkbox-row">
+              <input id="fRemember" type="checkbox" checked />
+              <span>Mémoriser le mot de passe (chiffré Trousseau Linux)</span>
+            </label>
+          </div>
+        </div>
+
+        <div id="loginError" class="error-banner hidden"></div>
+
+        <div class="form-actions">
+          <button id="btnSaveProfile" class="btn-secondary" type="button">Enregistrer</button>
+          <button id="btnConnect" class="btn-primary" type="button">Se connecter</button>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Espace connecté (miroir exact de la barre macOS) -->
+  <div id="workspaceView" class="workspace hidden">
+    <header class="topbar">
+      <div class="server-pill">
+        <span class="status-dot"></span>
+        <span id="connectedLabel">Connecté</span>
+      </div>
+
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="sftp">Explorateur SFTP</button>
+        <span class="tab-sep"></span>
+        <button class="tab-btn" data-tab="terminal">Console SSH</button>
+        <span class="tab-sep"></span>
+        <button class="tab-btn" data-tab="tunnels">Tunnels &amp; Proxy</button>
+        <span class="tab-sep"></span>
+        <button class="tab-btn" data-tab="chat">
+          💬 Chat <span id="chatUnreadBadge" class="badge hidden">0</span>
+        </button>
+      </nav>
+
+      <div class="topbar-right">
+        <button id="btnOpenSync" class="top-icon-btn" title="Synchronisation miroir de dossiers">⟳ Sync</button>
+        <button id="btnOpenSettingsWs" class="top-icon-btn" title="Réglages">⚙️</button>
+        <button id="btnDisconnect" class="btn-disconnect">Déconnexion</button>
+      </div>
+    </header>
+
+    <!-- Onglet Explorateur SFTP -->
+    <section id="tab-sftp" class="tab-pane active">
+      <div class="sftp-split">
+        <!-- Panneau Local Linux -->
+        <div class="sftp-panel">
+          <div class="panel-bar">
+            <span class="panel-title">🐧 Local (Linux)</span>
+            <div class="panel-actions">
+              <button id="btnLocalUp" class="mini-btn" title="Dossier parent">↑</button>
+              <button id="btnLocalHome" class="mini-btn" title="Dossier utilisateur">🏠</button>
+              <button id="btnLocalRefresh" class="mini-btn" title="Actualiser">⟳</button>
+              <button id="btnLocalHidden" class="mini-btn" title="Afficher/masquer les fichiers cachés">👁</button>
+              <button id="btnUpload" class="mini-btn accent" title="Envoyer vers le serveur">Upload →</button>
+            </div>
+          </div>
+          <div class="path-bar">
+            <input id="localPathInput" type="text" />
+          </div>
+          <div class="table-head">
+            <span>Nom</span>
+            <span class="right">Taille</span>
+            <span class="right">Modifié</span>
+          </div>
+          <div class="file-list" id="localFileList"></div>
+        </div>
+
+        <!-- Panneau Distant SSH -->
+        <div class="sftp-panel">
+          <div class="panel-bar">
+            <span class="panel-title">🌐 Serveur distant</span>
+            <div class="panel-actions">
+              <button id="btnRemoteUp" class="mini-btn" title="Dossier parent">↑</button>
+              <button id="btnRemoteHome" class="mini-btn" title="Dossier home">🏠</button>
+              <button id="btnRemoteRefresh" class="mini-btn" title="Actualiser">⟳</button>
+              <button id="btnRemoteHidden" class="mini-btn" title="Afficher/masquer les fichiers cachés">👁</button>
+              <button id="btnRemotePreview" class="mini-btn" title="Aperçu rapide du fichier">Aperçu</button>
+              <button id="btnRemoteCodeEdit" class="mini-btn" title="Éditeur de code intégré (coloration syntaxique + Ctrl+S)">💻 Code</button>
+              <button id="btnRemoteEdit" class="mini-btn" title="Éditer dans un éditeur externe (auto-upload)">✏️ Externe</button>
+              <button id="btnRemoteMkdir" class="mini-btn" title="Nouveau dossier">+ Dossier</button>
+              <button id="btnRemoteRename" class="mini-btn" title="Renommer">Renom.</button>
+              <button id="btnRemoteDelete" class="mini-btn danger" title="Supprimer">Suppr.</button>
+              <button id="btnDownload" class="mini-btn accent" title="Télécharger vers Linux">← Download</button>
+            </div>
+          </div>
+          <div class="path-bar">
+            <input id="remotePathInput" type="text" />
+          </div>
+          <div class="bookmarks-bar" id="remoteBookmarksBar"></div>
+          <div class="table-head">
+            <span>Nom</span>
+            <span class="right">Taille</span>
+            <span class="right">Modifié</span>
+          </div>
+          <div class="file-list" id="remoteFileList"></div>
+        </div>
+      </div>
+
+      <div id="transferBar" class="transfer-bar hidden">
+        <span id="transferText">Transfert…</span>
+        <div class="progress-track"><div id="transferFill" class="progress-fill"></div></div>
+      </div>
+
+      <!-- Tiroir inférieur identique à macOS : Transferts / Console SSH / Journal SFTP -->
+      <div class="bottom-drawer" id="bottomDrawer">
+        <div class="drawer-tabs">
+          <div style="display:flex;gap:4px">
+            <button class="dtab active" data-dtab="transfers">↕ Transferts (<span id="transferCount">0</span>)</button>
+            <button class="dtab" data-dtab="quickssh">&gt;_ Console SSH</button>
+            <button class="dtab" data-dtab="logs">📄 Journal SFTP</button>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button id="btnClearDrawer" class="mini-btn">Effacer</button>
+            <button id="btnToggleDrawer" class="mini-btn" title="Réduire / Agrandir">▾</button>
+          </div>
+        </div>
+        <div class="drawer-body" id="drawerBody">
+          <div id="dpane-transfers" class="dpane active">
+            <div id="transfersList" class="transfers-list">
+              <div class="muted" style="padding:8px">Aucun transfert en cours ou terminé.</div>
+            </div>
+          </div>
+          <div id="dpane-quickssh" class="dpane">
+            <pre id="quickSshOut" class="drawer-log">[MacVise Console] Prêt. Entrez une commande ci-dessous pour l'exécuter sur le serveur.</pre>
+            <div class="quick-ssh-bar">
+              <span class="prompt-dollar">$</span>
+              <input id="quickSshInput" type="text" placeholder="Exécuter une commande SSH dans le dossier courant (ex: ls -la, df -h)…" />
+              <button id="btnQuickSshRun" class="mini-btn accent">Exécuter</button>
+            </div>
+          </div>
+          <div id="dpane-logs" class="dpane">
+            <pre id="sftpLogOut" class="drawer-log">[MacVise] Journal SFTP/FTP prêt.</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Onglet Console SSH + HUD Serveur + Snippets -->
+    <section id="tab-terminal" class="tab-pane">
+      <div class="server-hud-bar" id="serverHudBar">
+        <span class="hud-pill"><span class="status-dot"></span><strong id="hudHost">—</strong></span>
+        <span class="hud-pill">⚡ Load: <strong id="hudCpu">—</strong></span>
+        <span class="hud-pill">🧠 RAM: <strong id="hudRam">—</strong></span>
+        <span class="hud-pill">💾 Disque: <strong id="hudDisk">—</strong></span>
+        <span class="hud-pill muted" id="hudUptime"></span>
+        <button id="btnHudRefresh" class="mini-btn" style="margin-left:auto" title="Actualiser le HUD serveur">⟳</button>
+      </div>
+      <div class="terminal-split">
+        <div id="terminalContainer" class="terminal-wrap"></div>
+        <aside class="snippets-panel">
+          <div class="side-header">
+            <span>COMMANDES RAPIDES</span>
+            <button id="btnAddSnippet" class="icon-btn" title="Ajouter une commande">+</button>
+          </div>
+          <div id="snippetsList" class="snippets-list"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- Onglet Tunnels -->
+    <section id="tab-tunnels" class="tab-pane">
+      <div class="tunnels-wrap">
+        <div class="tunnel-form">
+          <h3>Nouveau tunnel SSH (-L Local · -R Remote · -D Proxy SOCKS5)</h3>
+          <div class="field-row">
+            <select id="tType" class="select-input" style="width:155px">
+              <option value="local">Local (-L)</option>
+              <option value="remote">Remote (-R)</option>
+              <option value="socks5">Proxy SOCKS5 (-D)</option>
+            </select>
+            <input id="tName" type="text" placeholder="Nom (ex: Base de données)" class="grow" />
+            <input id="tLocalPort" type="number" placeholder="Port local" value="8080" style="width:110px" />
+            <input id="tRemoteHost" type="text" placeholder="Hôte distant" value="127.0.0.1" style="width:140px" />
+            <input id="tRemotePort" type="number" placeholder="Port distant" value="80" style="width:110px" />
+            <button id="btnAddTunnel" class="btn-primary">Démarrer</button>
+          </div>
+        </div>
+        <div id="tunnelsList" class="tunnels-list"></div>
+      </div>
+    </section>
+
+    <!-- Onglet Chat Serveur (identique à MacVise macOS v2.2.4) -->
+    <section id="tab-chat" class="tab-pane">
+      <div class="chat-layout">
+        <aside class="chat-sidebar">
+          <div class="chat-side-head">
+            <span>GROUPES</span>
+            <button id="btnNewRoom" class="icon-btn" title="Créer un groupe">+</button>
+          </div>
+          <div id="chatRoomsList" class="chat-rooms"></div>
+
+          <div class="chat-side-head" style="margin-top:14px">
+            <span id="onlineTitle">EN LIGNE (0)</span>
+          </div>
+          <div id="chatPeersList" class="chat-peers"></div>
+
+          <div class="chat-nick-box">
+            <label class="small-label">Mon pseudo :</label>
+            <input id="chatNickInput" type="text" placeholder="Pseudo" />
+          </div>
+        </aside>
+
+        <div class="chat-main">
+          <div class="chat-header">
+            <strong id="activeRoomTitle"># Général</strong>
+            <span class="muted">Chiffré de bout en bout via SSH · Compatible Mac, Windows &amp; Linux</span>
+          </div>
+          <div id="chatMessages" class="chat-messages"></div>
+          <div class="chat-composer">
+            <button id="btnSharePath" class="composer-icon-btn" title="Partager mon dossier SFTP courant">📁</button>
+            <div class="composer-pill">
+              <input id="chatInput" type="text" placeholder="Message dans # Général…" />
+              <button id="btnSendChat" class="btn-send" title="Envoyer">↑</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- Assistant de premier lancement en 3 étapes (miroir macOS) -->
+  <div id="onboardingModal" class="modal-backdrop hidden">
+    <div class="modal-card wizard-card">
+      <div class="brand" style="margin-bottom:14px">
+        <img src="../../assets/icon.png" alt="MacVise" class="brand-icon" />
+        <div>
+          <div class="brand-name">Bienvenue dans MacVise</div>
+          <div class="brand-sub">Configuration rapide en 3 étapes</div>
+        </div>
+      </div>
+
+      <div class="wizard-steps">
+        <div class="wstep active" data-step="0">1. Langue</div>
+        <div class="wstep" data-step="1">2. Thème</div>
+        <div class="wstep" data-step="2">3. Serveurs</div>
+      </div>
+
+      <!-- Étape 0 : Langue -->
+      <div class="wizard-body" id="wizStep0">
+        <p class="muted" style="margin-bottom:12px">Choisissez votre langue d'affichage :</p>
+        <div class="lang-grid" id="wizLangGrid">
+          <button type="button" class="choice-card active" data-lang="fr">🇫🇷 Français</button>
+          <button type="button" class="choice-card" data-lang="en">🇬🇧 English</button>
+          <button type="button" class="choice-card" data-lang="es">🇪🇸 Español</button>
+          <button type="button" class="choice-card" data-lang="de">🇩🇪 Deutsch</button>
+        </div>
+      </div>
+
+      <!-- Étape 1 : Thème & Apparence -->
+      <div class="wizard-body hidden" id="wizStep1">
+        <p class="muted" style="margin-bottom:10px">Choisissez le style visuel de MacVise :</p>
+        <div class="theme-cards" id="wizThemeCards"></div>
+        <div class="field-row" style="margin-top:12px">
+          <div class="field grow">
+            <label>Apparence</label>
+            <select id="wizAppearance" class="select-input">
+              <option value="dark">Sombre</option>
+              <option value="light">Clair</option>
+            </select>
+          </div>
+          <div class="field grow">
+            <label>Pseudo Chat d'équipe</label>
+            <input id="wizNick" type="text" placeholder="Votre prénom ou pseudo" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Étape 2 : Premier serveur -->
+      <div class="wizard-body hidden" id="wizStep2">
+        <p class="muted" style="margin-bottom:10px">Enregistrez votre premier serveur (optionnel, modifiable ensuite) :</p>
+        <div class="form-grid">
+          <div class="field-row">
+            <input id="wizSrvName" type="text" placeholder="Nom (ex: Production)" class="grow" />
+            <input id="wizSrvHost" type="text" placeholder="IP / Hôte (ex: 192.168.1.42)" class="grow" />
+            <input id="wizSrvPort" type="number" value="22" style="width:76px" />
+          </div>
+          <div class="field-row">
+            <input id="wizSrvUser" type="text" value="root" placeholder="Utilisateur" class="grow" />
+            <input id="wizSrvPwd" type="password" placeholder="Mot de passe" class="grow" />
+            <button id="btnWizAddServer" type="button" class="btn-secondary">+ Ajouter</button>
+          </div>
+          <div id="wizSrvFeedback" class="muted"></div>
+        </div>
+      </div>
+
+      <div class="form-actions" style="justify-content:space-between">
+        <button id="btnWizBack" class="btn-secondary hidden" type="button">← Retour</button>
+        <div style="display:flex;gap:8px;margin-left:auto">
+          <button id="btnWizSkip" class="btn-secondary" type="button">Passer</button>
+          <button id="btnWizNext" class="btn-primary" type="button">Suivant →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Réglages (miroir SettingsView macOS + Easter Egg 5 clics) -->
+  <div id="settingsModal" class="modal-backdrop hidden">
+    <div class="modal-card settings-card">
+      <div class="modal-head">
+        <h3>⚙️ Réglages MacVise</h3>
+        <button id="btnCloseSettings" class="profile-del">✕</button>
+      </div>
+
+      <div class="form-grid" style="margin-top:12px">
+        <div class="field-row">
+          <div class="field grow">
+            <label>Langue</label>
+            <select id="setLang" class="select-input">
+              <option value="fr">Français 🇫🇷</option>
+              <option value="en">English 🇬🇧</option>
+              <option value="es">Español 🇪🇸</option>
+              <option value="de">Deutsch 🇩🇪</option>
+            </select>
+          </div>
+          <div class="field grow">
+            <label>Apparence</label>
+            <select id="setAppearance" class="select-input">
+              <option value="dark">Sombre</option>
+              <option value="light">Clair</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Thème de l'application &amp; du terminal</label>
+          <div class="theme-cards" id="settingsThemeCards"></div>
+        </div>
+
+        <div class="field-row">
+          <div class="field grow">
+            <label>Transferts parallèles</label>
+            <select id="setConcurrency" class="select-input">
+              <option value="1">1× (Séquentiel)</option>
+              <option value="2">2× (Recommandé)</option>
+              <option value="3">3× (Rapide)</option>
+              <option value="4">4× (Maximum)</option>
+            </select>
+          </div>
+          <div class="field grow">
+            <label>En cas de conflit fichier</label>
+            <select id="setConflict" class="select-input">
+              <option value="overwrite">Écraser</option>
+              <option value="resume">Reprendre (Resume)</option>
+              <option value="skip">Ignorer</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Pseudo dans le Chat Serveur</label>
+          <input id="setNick" type="text" placeholder="Pseudo" />
+        </div>
+        <label class="checkbox-row">
+          <input id="setAutoUpdate" type="checkbox" checked />
+          <span>Vérifier automatiquement les mises à jour au lancement</span>
+        </label>
+      </div>
+
+      <div class="settings-footer">
+        <span id="settingsVersionEaster" class="version-click" title="MacVise pour Linux">MacVise v1.0.0</span>
+        <div style="display:flex;gap:8px">
+          <button id="btnSettingsUpdate" class="btn-secondary" type="button">Vérifier les MAJ</button>
+          <button id="btnSettingsDone" class="btn-primary" type="button">Fermer</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Création de groupe Chat -->
+  <div id="newRoomModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <h3>Créer un groupe de discussion</h3>
+      <p class="muted" style="margin:6px 0 14px">Visible instantanément par toute l'équipe connectée sur ce serveur (Mac, Windows &amp; Linux).</p>
+      <div class="field" style="margin-bottom:16px">
+        <label>Nom du groupe</label>
+        <input id="newRoomName" type="text" placeholder="ex: Backend, Déploiement, Bugs…" />
+      </div>
+      <div class="form-actions">
+        <button id="btnCancelRoom" class="btn-secondary">Annuler</button>
+        <button id="btnConfirmRoom" class="btn-primary">Créer le groupe</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Aperçu rapide SFTP -->
+  <div id="previewModal" class="modal-backdrop hidden">
+    <div class="modal-card preview-card">
+      <div class="modal-head">
+        <h3 id="previewTitle">Aperçu</h3>
+        <button id="btnClosePreview" class="profile-del">✕</button>
+      </div>
+      <pre id="previewContent" class="preview-code"></pre>
+    </div>
+  </div>
+
+  <!-- Modale Synchronisation Miroir de Dossiers -->
+  <div id="syncModal" class="modal-backdrop hidden">
+    <div class="modal-card settings-card">
+      <div class="modal-head">
+        <h3>⟳ Synchronisation Miroir de Dossiers</h3>
+        <button id="btnCloseSync" class="profile-del">✕</button>
+      </div>
+      <div class="form-grid" style="margin-top:12px">
+        <div class="field">
+          <label>Dossier local (Linux)</label>
+          <input id="syncLocalDir" type="text" />
+        </div>
+        <div class="field">
+          <label>Dossier distant (Serveur)</label>
+          <input id="syncRemoteDir" type="text" />
+        </div>
+        <div class="field-row">
+          <div class="field grow">
+            <label>Direction</label>
+            <select id="syncDirection" class="select-input">
+              <option value="upload">Local → Serveur</option>
+              <option value="download">Serveur → Local</option>
+            </select>
+          </div>
+          <label class="checkbox-row" style="padding-bottom:8px">
+            <input id="syncDeleteExtra" type="checkbox" />
+            <span>Supprimer les fichiers en trop</span>
+          </label>
+        </div>
+        <pre id="syncLog" class="preview-code" style="height:170px;margin-top:4px">Cliquez sur « Simuler » pour voir les différences avant synchronisation.</pre>
+      </div>
+      <div class="form-actions">
+        <button id="btnSyncDryRun" class="btn-secondary" type="button">🔍 Simuler (Dry-Run)</button>
+        <button id="btnSyncExecute" class="btn-primary" type="button">⟳ Synchroniser</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Mise à jour Auto SHA-256 -->
+  <div id="updateModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3 id="updTitle">Mise à jour disponible</h3>
+        <button id="btnCloseUpdate" class="profile-del">✕</button>
+      </div>
+      <pre id="updNotes" class="preview-code" style="max-height:180px;margin-top:10px"></pre>
+      <div id="updProgressWrap" class="hidden" style="margin-top:12px">
+        <div class="muted" id="updProgressText">Téléchargement et vérification SHA-256…</div>
+        <div class="progress-track" style="margin-top:6px"><div id="updProgressFill" class="progress-fill"></div></div>
+      </div>
+      <div class="form-actions">
+        <button id="btnUpdLater" class="btn-secondary" type="button">Plus tard</button>
+        <button id="btnUpdInstall" class="btn-primary" type="button">Télécharger &amp; Installer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Import / Export Coffre .macvise, FileZilla & ~/.ssh/config -->
+  <div id="vaultModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>📦 Import / Export &amp; Coffre-fort (.macvise)</h3>
+        <button id="btnCloseVault" class="profile-del">✕</button>
+      </div>
+      <div class="form-grid" style="margin-top:12px">
+        <div class="section-box">
+          <div class="section-label">IMPORT 1-CLIC</div>
+          <div class="field-row">
+            <button id="btnImportFileZilla" class="btn-secondary grow" type="button">🦊 Importer FileZilla (sitemanager.xml)</button>
+            <button id="btnImportSSHConfig" class="btn-secondary grow" type="button">🖥️ Importer ~/.ssh/config</button>
+          </div>
+        </div>
+        <div class="section-box">
+          <div class="section-label">COFFRE-FORT CHIFFRÉ (.MACVISE — COMPATIBLE MAC ↔ WINDOWS ↔ LINUX)</div>
+          <div class="field">
+            <label>Mot de passe du coffre (AES-256-GCM)</label>
+            <input id="vaultPassInput" type="password" placeholder="Min. 4 caractères" />
+          </div>
+          <div class="field-row" style="margin-top:8px">
+            <button id="btnExportVault" class="btn-primary grow" type="button">🔐 Exporter (.macvise)</button>
+            <button id="btnImportVault" class="btn-secondary grow" type="button">🔓 Importer (.macvise)</button>
+          </div>
+        </div>
+        <div id="vaultStatus" class="muted"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Générateur de Clés SSH (Ed25519 / RSA 4096 + ssh-copy-id) -->
+  <div id="keyManagerModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h3>🔑 Gestionnaire de Clés SSH</h3>
+        <button id="btnCloseKeyManager" class="profile-del">✕</button>
+      </div>
+      <div class="form-grid" style="margin-top:12px">
+        <div class="field-row">
+          <select id="keyAlgoSelect" class="select-input" style="width:130px">
+            <option value="ed25519">Ed25519</option>
+            <option value="rsa">RSA 4096</option>
+          </select>
+          <input id="keyNameInput" type="text" value="id_ed25519_macvise" placeholder="Nom de la clé" class="grow" />
+          <button id="btnGenerateKey" class="btn-primary" type="button">Générer</button>
+        </div>
+        <div id="keyStatus" class="muted"></div>
+        <div id="keyResultWrap" class="hidden">
+          <label class="small-label">Clé publique (.pub) :</label>
+          <pre id="keyPubOut" class="preview-code" style="max-height:110px;margin-top:4px"></pre>
+          <div class="field-row" style="margin-top:8px">
+            <button id="btnCopyPubKey" class="btn-secondary" type="button">📋 Copier la clé publique</button>
+            <button id="btnInstallPubKey" class="btn-primary" type="button">🚀 Installer sur le serveur (ssh-copy-id)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modale Éditeur de Code Intégré (Coloration syntaxique + Ctrl+S) -->
+  <div id="codeEditorModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="width:min(900px,94vw);height:min(680px,90vh);display:flex;flex-direction:column">
+      <div class="modal-head">
+        <div>
+          <h3 id="codeEditorTitle">Éditeur de code</h3>
+          <div id="codeEditorPath" class="muted" style="font-size:11px"></div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span id="codeEditorStatus" class="muted" style="font-size:12px"></span>
+          <button id="btnCodeEditorSave" class="btn-primary" type="button">💾 Enregistrer (Ctrl+S)</button>
+          <button id="btnCloseCodeEditor" class="profile-del">✕</button>
+        </div>
+      </div>
+      <div class="code-editor-wrap">
+        <pre id="codeEditorHighlight" class="code-editor-hl" aria-hidden="true"></pre>
+        <textarea id="codeEditorInput" class="code-editor-ta" spellcheck="false"></textarea>
+      </div>
+      <div class="muted" style="font-size:11px;margin-top:6px;display:flex;justify-content:space-between">
+        <span id="codeEditorMeta">0 lignes · UTF-8</span>
+        <span>Ctrl+S pour enregistrer directement sur le serveur</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.min.js"></script>
+  <script src="tauri-bridge.js"></script>
+  <script src="i18n.js"></script>
+  <script src="easter-eggs.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

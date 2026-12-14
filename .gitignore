@@ -1,0 +1,7 @@
+.DS_Store
+src-tauri/target/
+*.app/
+*.dmg
+*.exe
+*.deb
+*.AppImage
