@@ -22,10 +22,10 @@ jobs:
             args: '--bundles nsis'
             rust_targets: ''
           - platform: ubuntu-22.04
-            args: '--bundles deb,appimage'
+            args: '--bundles deb,rpm,appimage'
             rust_targets: ''
           - platform: ubuntu-24.04-arm
-            args: '--bundles deb'
+            args: '--bundles deb,rpm'
             rust_targets: ''
 
     runs-on: ${{ matrix.platform }}
@@ -62,10 +62,14 @@ jobs:
             - Un seul code natif **100 % Rust pur** (`russh`, `russh-sftp`, `suppaftp`, `rustls`, `AES-256-GCM`) — zéro Electron, ~10 Mo.
 
             ### 📦 Quel fichier télécharger ?
-            - **macOS Universel (Apple Silicon M1–M4 & Intel)** → `*_universal.dmg`
-            - **Windows 10 / 11 (64-bit)** → `*_x64-setup.exe`
-            - **Linux Intel / AMD (Debian, Ubuntu, Mint…)** → `*_amd64.deb` ou `*_amd64.AppImage`
-            - **Linux ARM64 (VM sur Mac M1–M4, Raspberry Pi)** → `*_arm64.deb`
+            - **macOS Universel (Apple Silicon M1–M4 & Intel)** → `macOS_MacVise-*-Universal.dmg`
+            - **Windows 10 / 11 (64-bit)** → `Windows_MacVise-*-x64-setup.exe`
+            - **Linux Debian / Ubuntu / Mint** → `Linux-amd64_*.deb` (Intel/AMD) ou `Linux-ARM64_*.deb` (VM Mac / Raspberry Pi)
+            - **Linux Fedora / openSUSE / Red Hat** → `*.rpm` (x86_64 ou aarch64)
+            - **Tous les autres Linux (Arch, Manjaro, Steam Deck…)** → `*.AppImage` ou en 1 ligne :
+              ```bash
+              curl -fsSL https://macvise.fr/install.sh | sh
+              ```
           releaseDraft: false
           prerelease: true
           args: ${{ matrix.args }}
