@@ -1,4 +1,4 @@
-name: Build MacVise Rust Beta (macOS ARM64, Windows x64, Linux amd64 & ARM64)
+name: Build MacVise Rust Beta (macOS Universal, Windows x64, Linux amd64 & ARM64)
 
 on:
   push:
@@ -16,13 +16,17 @@ jobs:
       matrix:
         include:
           - platform: macos-latest
-            args: '--bundles dmg'
+            args: '--target universal-apple-darwin --bundles dmg'
+            rust_targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
           - platform: windows-latest
             args: '--bundles nsis'
+            rust_targets: ''
           - platform: ubuntu-22.04
             args: '--bundles deb,appimage'
+            rust_targets: ''
           - platform: ubuntu-24.04-arm
             args: '--bundles deb'
+            rust_targets: ''
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -37,6 +41,8 @@ jobs:
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust_targets }}
 
       - name: Rust cache
         uses: swatinem/rust-cache@v2
@@ -49,14 +55,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           projectPath: src-tauri
-          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-beta.2' }}
-          releaseName: 'MacVise Rust Beta ${{ startsWith(github.ref, ''refs/tags/'') && github.ref_name || ''v3.0.0-beta.2'' }}'
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'v3.0.0-beta.3' }}
+          releaseName: 'MacVise Rust Beta ${{ startsWith(github.ref, ''refs/tags/'') && github.ref_name || ''v3.0.0-beta.3'' }}'
           releaseBody: |
             ### 🦀 MacVise v3 Beta — Moteur 100 % Rust (Tauri 2)
             - Un seul code natif **100 % Rust pur** (`russh`, `russh-sftp`, `suppaftp`, `rustls`, `AES-256-GCM`) — zéro Electron, ~10 Mo.
 
             ### 📦 Quel fichier télécharger ?
-            - **macOS (Apple Silicon M1–M4)** → `*_aarch64.dmg`
+            - **macOS Universel (Apple Silicon M1–M4 & Intel)** → `*_universal.dmg`
             - **Windows 10 / 11 (64-bit)** → `*_x64-setup.exe`
             - **Linux Intel / AMD (Debian, Ubuntu, Mint…)** → `*_amd64.deb` ou `*_amd64.AppImage`
             - **Linux ARM64 (VM sur Mac M1–M4, Raspberry Pi)** → `*_arm64.deb`
