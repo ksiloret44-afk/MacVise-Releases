@@ -113,7 +113,14 @@ impl NetEngine {
     }
 
     pub fn log(app: &AppHandle, tag: &str, message: &str) {
-        let now = chrono::Local::now().format("%H:%M:%S").to_string();
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let h = (secs / 3600) % 24;
+        let m = (secs / 60) % 60;
+        let s = secs % 60;
+        let now = format!("{:02}:{:02}:{:02}", h, m, s);
         let _ = app.emit(
             "log:entry",
             json!({ "tag": tag, "message": message, "time": now }),
