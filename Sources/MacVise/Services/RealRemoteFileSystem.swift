@@ -537,7 +537,7 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
         guard isConnected else { return false }
         let cleanKey = publicKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanKey.isEmpty else { return false }
-        let cmd = "mkdir -p ~/.ssh && chmod 700 ~/.ssh && grep -qxF \(shellSingleQuote(cleanKey)) ~/.ssh/authorized_keys 2>/dev/null || echo \(shellSingleQuote(cleanKey)) >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+        let cmd = "mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF \(shellSingleQuote(cleanKey)) ~/.ssh/authorized_keys 2>/dev/null || printf '\\n%s\\n' \(shellSingleQuote(cleanKey)) >> ~/.ssh/authorized_keys)"
         let (_, exitCode, err) = await runWrappedSSHCommand(cmd)
         if exitCode == 0 {
             onLog?("[SSH] Clé publique installée dans ~/.ssh/authorized_keys !")
@@ -619,8 +619,8 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
                         "-P", "\(port)",
                         "-o", "ControlPath=\(sock)",
                         "-o", "ControlMaster=no",
-                        "-o", "StrictHostKeyChecking=no",
-                        "-o", "UserKnownHostsFile=/dev/null",
+                        "-o", "StrictHostKeyChecking=yes",
+                        "-o", "UserKnownHostsFile=\(HostKeyManager.openSSHKnownHostsPath)",
                         "-o", "BatchMode=yes"
                     ])
                     if direction == .upload {
@@ -651,7 +651,7 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
                     let script = """
                     set timeout 600
                     set mv_pass $env(MACVISE_SSH_PASS)
-                    spawn -noecho /usr/bin/scp \(recFlag)-P \(port) -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o PreferredAuthentications=password,keyboard-interactive -- \(srcArg) \(dstArg)
+                    spawn -noecho /usr/bin/scp \(recFlag)-P \(port) -o StrictHostKeyChecking=yes -o UserKnownHostsFile={\(HostKeyManager.openSSHKnownHostsPath)} -o PreferredAuthentications=password,keyboard-interactive -- \(srcArg) \(dstArg)
                     expect {
                         -re "(?i)(password|passphrase).*:" {
                             send -- "$mv_pass\\r"
@@ -682,8 +682,8 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
                     if isDirectory { args.append("-r") }
                     args.append(contentsOf: [
                         "-P", "\(port)",
-                        "-o", "StrictHostKeyChecking=no",
-                        "-o", "UserKnownHostsFile=/dev/null",
+                        "-o", "StrictHostKeyChecking=yes",
+                        "-o", "UserKnownHostsFile=\(HostKeyManager.openSSHKnownHostsPath)",
                         "-o", "BatchMode=yes"
                     ])
                     if authMethod == .publicKey {
@@ -783,8 +783,8 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
             "-N",
             "-S", sockPath,
             "-p", "\(profile.port)",
-            "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "StrictHostKeyChecking=yes",
+            "-o", "UserKnownHostsFile=\(HostKeyManager.openSSHKnownHostsPath)",
             "-o", "VerifyHostKeyDNS=no",
             "-o", "LogLevel=ERROR",
             "-o", "ServerAliveInterval=25",
@@ -985,8 +985,8 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
                         "-p", "\(port)",
                         "-o", "ControlPath=\(sock)",
                         "-o", "ControlMaster=no",
-                        "-o", "StrictHostKeyChecking=no",
-                        "-o", "UserKnownHostsFile=/dev/null",
+                        "-o", "StrictHostKeyChecking=yes",
+                        "-o", "UserKnownHostsFile=\(HostKeyManager.openSSHKnownHostsPath)",
                         "-o", "LogLevel=ERROR",
                         "-o", "BatchMode=yes",
                         "\(cleanUser)@\(cleanHost)",
@@ -1003,7 +1003,7 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
                     set timeout 25
                     set mv_pass $env(MACVISE_SSH_PASS)
                     log_user 1
-                    spawn -noecho /usr/bin/ssh -p \(port) -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o PreferredAuthentications=password,keyboard-interactive -- \(cleanUser)@\(cleanHost) \(tclCmdArg)
+                    spawn -noecho /usr/bin/ssh -p \(port) -o StrictHostKeyChecking=yes -o UserKnownHostsFile={\(HostKeyManager.openSSHKnownHostsPath)} -o LogLevel=ERROR -o PreferredAuthentications=password,keyboard-interactive -- \(cleanUser)@\(cleanHost) \(tclCmdArg)
                     expect {
                         -re "(?i)(password|passphrase).*:" {
                             send -- "$mv_pass\\r"
@@ -1032,8 +1032,8 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
                     process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
                     var args = [
                         "-p", "\(port)",
-                        "-o", "StrictHostKeyChecking=no",
-                        "-o", "UserKnownHostsFile=/dev/null",
+                        "-o", "StrictHostKeyChecking=yes",
+                        "-o", "UserKnownHostsFile=\(HostKeyManager.openSSHKnownHostsPath)",
                         "-o", "LogLevel=ERROR",
                         "-o", "ConnectTimeout=15",
                         "-o", "BatchMode=yes"
@@ -1183,7 +1183,7 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
 
         let cleanHost = profile.host.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanUser = profile.username.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sshCmd = "/usr/bin/ssh -S \(shellSingleQuote(sock)) -p \(profile.port) -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR"
+        let sshCmd = "/usr/bin/ssh -S \(shellSingleQuote(sock)) -p \(profile.port) -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\(shellSingleQuote(HostKeyManager.openSSHKnownHostsPath)) -o LogLevel=ERROR"
 
         var args = ["-a", "--partial", "--append-verify", "-e", sshCmd]
         if direction == .upload {
@@ -1359,7 +1359,7 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
               zf.write(item)
             zf.close()'
             """
-            let cmd = "cd \(shellSingleQuote(currentPath)) && (zip -r \(qArchive) \(quotedNames) >/dev/null 2>&1 || \(pyFallback) \(qArchive) \(quotedNames))"
+            let cmd = "cd \(shellSingleQuote(currentPath)) && (zip -r \(qArchive) -- \(quotedNames) >/dev/null 2>&1 || \(pyFallback) \(qArchive) \(quotedNames))"
             onLog?("[Archive] Compression distante de \(targetItems.count) élément(s) → \(cleanName)…")
             let (_, code, err) = await runWrappedSSHCommand(cmd)
             if code == 0 {
@@ -1435,7 +1435,7 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
         if !p.isFTP && !useNativeSFTPSubsystem {
             let qName = shellSingleQuote(item.name)
             let extractCmd = isZip
-                ? "(unzip -o \(qName) >/dev/null 2>&1 || python3 -m zipfile -e \(qName) .)"
+                ? "(unzip -o -- \(qName) >/dev/null 2>&1 || python3 -m zipfile -e \(qName) .)"
                 : "tar -xf \(qName)"
             let cmd = "cd \(shellSingleQuote(currentPath)) && \(extractCmd)"
             onLog?("[Archive] Décompression distante de \(item.name)…")
@@ -1552,8 +1552,8 @@ public class RealRemoteFileSystem: ObservableObject, RemoteFileSystemProtocol {
                     "-q",
                     "-b", "-",
                     "-P", "\(port)",
-                    "-o", "StrictHostKeyChecking=no",
-                    "-o", "UserKnownHostsFile=/dev/null",
+                    "-o", "StrictHostKeyChecking=yes",
+                    "-o", "UserKnownHostsFile=\(HostKeyManager.openSSHKnownHostsPath)",
                     "-o", "VerifyHostKeyDNS=no",
                     "-o", "BatchMode=yes"
                 ]

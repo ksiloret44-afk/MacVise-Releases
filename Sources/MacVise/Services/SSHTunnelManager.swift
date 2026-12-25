@@ -102,8 +102,8 @@ public final class SSHTunnelManager: ObservableObject {
             "-N",
             "-p", "\(p.port)",
             "-o", "ExitOnForwardFailure=yes",
-            "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "StrictHostKeyChecking=yes",
+            "-o", "UserKnownHostsFile=\(HostKeyManager.openSSHKnownHostsPath)",
             "-o", "VerifyHostKeyDNS=no",
             "-o", "LogLevel=ERROR",
             "-o", "ServerAliveInterval=30"

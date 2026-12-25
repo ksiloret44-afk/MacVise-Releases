@@ -209,7 +209,10 @@ public class MainWindowState: ObservableObject {
             if !profile.isFTP {
                 tunnelManager.configure(profile: profile, password: password)
                 terminalManager.startInitialSession(profile: profile, password: password, otpCode: remoteFS.otpCode)
-                chatManager.start(remoteFS: remoteFS)
+                // H7 : le chat serveur n'est plus démarré automatiquement à la connexion (désactivé par défaut)
+                if UserDefaults.standard.bool(forKey: "macvise.chat.enabled") {
+                    chatManager.start(remoteFS: remoteFS)
+                }
                 if profile.socksEnabled {
                     tunnelManager.startSocks(port: profile.socksPort)
                 }

@@ -300,19 +300,24 @@ public final class ServerChatManager: ObservableObject {
     public func clearHistory() async {
         guard let fs = remoteFS, fs.isConnected else { return }
         let roomToClear = activeRoomId
-        // Supprime uniquement les messages du salon courant (en préservant les autres groupes)
-        let toRemoveIds = Set(messages.filter { $0.effectiveRoom == roomToClear }.map { $0.id })
+        // C3 : valider strictement que chaque ID est un UUID valide avant toute commande shell et quoter chaque chemin
+        let validIds = Set(messages.filter { $0.effectiveRoom == roomToClear && UUID(uuidString: $0.id) != nil }.map { $0.id })
         if roomToClear == "general" && rooms.count <= 2 && messages.allSatisfy({ $0.effectiveRoom == "general" }) {
-            _ = await fs.runRawSSHCommand("rm -f \(Self.msgsDir)/*.msg 2>/dev/null || true")
+            _ = await fs.runRawSSHCommand("rm -f '\(Self.msgsDir)'/*.msg 2>/dev/null || true")
         } else {
-            let prefixes = toRemoveIds.map { String($0.prefix(6)) }
-            if !prefixes.isEmpty {
-                let rmCmds = prefixes.map { "rm -f \(Self.msgsDir)/*_\($0).msg 2>/dev/null || true" }.joined(separator: "; ")
+            let safePrefixes = validIds.compactMap { id -> String? in
+                let p = String(id.prefix(6))
+                let allowed = CharacterSet(charactersIn: "0123456789abcdefABCDEF-")
+                guard p.count == 6, p.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
+                return p
+            }
+            if !safePrefixes.isEmpty {
+                let rmCmds = safePrefixes.map { "rm -f '\(Self.msgsDir)'/*_'\($0)'.msg 2>/dev/null || true" }.joined(separator: "; ")
                 _ = await fs.runRawSSHCommand(rmCmds)
             }
         }
         messages.removeAll { $0.effectiveRoom == roomToClear }
-        knownMessageIds.subtract(toRemoveIds)
+        knownMessageIds.subtract(validIds)
         unreadByRoom[roomToClear] = 0
         recomputeTotalUnread()
     }

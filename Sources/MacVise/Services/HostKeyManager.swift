@@ -30,6 +30,54 @@ public final class HostKeyManager: ObservableObject {
     @Published public var knownHosts: [KnownHostEntry] = []
 
     private let fileURL: URL
+    private var lastScannedLines: [String: String] = [:]
+
+    public nonisolated static var openSSHKnownHostsPath: String {
+        let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".macvise")
+        let dir = appSupport.appendingPathComponent("MacVise", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let url = dir.appendingPathComponent("known_hosts")
+        if !FileManager.default.fileExists(atPath: url.path) {
+            FileManager.default.createFile(atPath: url.path, contents: Data())
+            SSHSecurityValidator.restrictPermissions(path: url.path, isDirectory: false)
+        }
+        return url.path
+    }
+
+    private func writeOpenSSHKnownHost(host: String, port: Int, rawLines: String) {
+        let path = Self.openSSHKnownHostsPath
+        let hostToken = port == 22 ? host : "[\(host)]:\(port)"
+        let existing = (try? String(contentsOfFile: path, encoding: .utf8)) ?? ""
+        var kept = existing.components(separatedBy: .newlines).filter { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            guard !t.isEmpty else { return false }
+            let first = t.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
+            return first != hostToken && first != host
+        }
+        let newLines = rawLines.components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+        kept.append(contentsOf: newLines)
+        let content = kept.joined(separator: "\n") + "\n"
+        try? content.write(toFile: path, atomically: true, encoding: .utf8)
+        SSHSecurityValidator.restrictPermissions(path: path, isDirectory: false)
+    }
+
+    private func removeOpenSSHKnownHost(host: String, port: Int) {
+        let path = Self.openSSHKnownHostsPath
+        let hostToken = port == 22 ? host : "[\(host)]:\(port)"
+        guard let existing = try? String(contentsOfFile: path, encoding: .utf8) else { return }
+        let kept = existing.components(separatedBy: .newlines).filter { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            guard !t.isEmpty else { return false }
+            let first = t.split(separator: " ", maxSplits: 1).first.map(String.init) ?? ""
+            return first != hostToken && first != host
+        }
+        let content = kept.isEmpty ? "" : (kept.joined(separator: "\n") + "\n")
+        try? content.write(toFile: path, atomically: true, encoding: .utf8)
+        SSHSecurityValidator.restrictPermissions(path: path, isDirectory: false)
+    }
 
     public init(storageURL: URL? = nil) {
         if let custom = storageURL {
@@ -79,10 +127,16 @@ public final class HostKeyManager: ObservableObject {
         let id = "\(cleanHost):\(port)"
         knownHosts.removeAll { $0.id == id }
         knownHosts.append(KnownHostEntry(host: cleanHost, port: port, keyType: keyType, fingerprint: fingerprint))
+        if let raw = lastScannedLines[id], !raw.isEmpty {
+            writeOpenSSHKnownHost(host: cleanHost, port: port, rawLines: raw)
+        }
         persist()
     }
 
     public func removeEntry(id: String) {
+        if let entry = knownHosts.first(where: { $0.id == id }) {
+            removeOpenSSHKnownHost(host: entry.host, port: entry.port)
+        }
         knownHosts.removeAll { $0.id == id }
         persist()
     }
@@ -92,7 +146,7 @@ public final class HostKeyManager: ObservableObject {
         let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanHost.isEmpty else { return .scanUnavailable }
 
-        let scanned: (keyType: String, fingerprint: String)? = await withCheckedContinuation { cont in
+        let scanned: (keyType: String, fingerprint: String, rawScan: String)? = await withCheckedContinuation { cont in
             DispatchQueue.global(qos: .userInitiated).async {
                 let scanProc = Process()
                 scanProc.executableURL = URL(fileURLWithPath: "/usr/bin/ssh-keyscan")
@@ -109,6 +163,7 @@ public final class HostKeyManager: ObservableObject {
                         cont.resume(returning: nil)
                         return
                     }
+                    let rawScan = String(data: scanData, encoding: .utf8) ?? ""
 
                     // Calculer l'empreinte SHA-256 avec ssh-keygen -lf -
                     let fpProc = Process()
@@ -131,7 +186,7 @@ public final class HostKeyManager: ObservableObject {
                         if parts.count >= 2 {
                             let fp = String(parts[1])
                             let type = parts.last.map { String($0).trimmingCharacters(in: CharacterSet(charactersIn: "()")) } ?? "SSH"
-                            cont.resume(returning: (type, fp))
+                            cont.resume(returning: (type, fp, rawScan))
                             return
                         }
                     }
@@ -145,6 +200,12 @@ public final class HostKeyManager: ObservableObject {
         guard let info = scanned else {
             return .scanUnavailable
         }
-        return evaluate(host: cleanHost, port: port, keyType: info.keyType, fingerprint: info.fingerprint)
+        let hostId = "\(cleanHost):\(port)"
+        lastScannedLines[hostId] = info.rawScan
+        let res = evaluate(host: cleanHost, port: port, keyType: info.keyType, fingerprint: info.fingerprint)
+        if res == .trusted {
+            writeOpenSSHKnownHost(host: cleanHost, port: port, rawLines: info.rawScan)
+        }
+        return res
     }
 }

@@ -21,8 +21,19 @@ public final class RemoteEditManager: ObservableObject {
         self.remoteFS = remoteFS
     }
 
+    private static let blockedExtensions: Set<String> = [
+        "command", "sh", "bash", "zsh", "app", "scpt", "applescript", "js", "jse",
+        "bat", "cmd", "exe", "com", "msi", "ps1", "vbs", "pkg", "dmg", "jar",
+        "py", "rb", "pl", "workflow", "action", "tool", "bin", "run"
+    ]
+
     public func editRemoteFile(_ item: FileItem) async {
         guard let remote = remoteFS, remote.isConnected, !item.isDirectory else { return }
+        let ext = URL(fileURLWithPath: item.name).pathExtension.lowercased()
+        if Self.blockedExtensions.contains(ext) {
+            remote.onLog?("[Sécurité] Ouverture externe bloquée pour l'exécutable/script .\(ext) (\(item.name)). Utilisez l'éditeur de code intégré.")
+            return
+        }
 
         let editDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("macvise_edit", isDirectory: true)

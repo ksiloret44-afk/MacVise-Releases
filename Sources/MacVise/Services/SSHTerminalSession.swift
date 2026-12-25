@@ -142,8 +142,8 @@ public final class SSHTerminalSession: ObservableObject {
         var sshArgs: [String] = [
             "-tt",
             "-p", "\(port)",
-            "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "StrictHostKeyChecking=yes",
+            "-o", "UserKnownHostsFile=\(HostKeyManager.openSSHKnownHostsPath)",
             "-o", "VerifyHostKeyDNS=no",
             "-o", "LogLevel=ERROR",
             "-o", "ServerAliveInterval=30"
@@ -299,17 +299,22 @@ public final class SSHTerminalSession: ObservableObject {
         guard let p = lastProfile else { return }
         let cleanHost = p.host.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleanUser = p.username.trimmingCharacters(in: .whitespacesAndNewlines)
-        var sshCmd = "ssh -p \(p.port) -o StrictHostKeyChecking=no"
+        func shQuote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let khPath = shQuote(HostKeyManager.openSSHKnownHostsPath)
+        var sshCmd = "ssh -p \(p.port) -o StrictHostKeyChecking=yes -o UserKnownHostsFile=\(khPath)"
         if p.authMethod == .publicKey {
             let expandedKey = NSString(string: p.keyPath).expandingTildeInPath
-            sshCmd += " -i '\(expandedKey)'"
+            sshCmd += " -i \(shQuote(expandedKey))"
         }
-        sshCmd += " \(cleanUser)@\(cleanHost)"
+        sshCmd += " -- \(shQuote("\(cleanUser)@\(cleanHost)"))"
 
+        let asEscaped = sshCmd
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
         let appleScript = """
         tell application "Terminal"
             activate
-            do script "\(sshCmd)"
+            do script "\(asEscaped)"
         end tell
         """
         let proc = Process()

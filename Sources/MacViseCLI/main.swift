@@ -94,10 +94,14 @@ struct MacViseCLI {
     }
 
     static func sshBaseArgs(profile: SSHProfile, forSCP: Bool) -> [String] {
+        if let err = SSHSecurityValidator.validateProfile(profile) {
+            fputs("❌ Profil invalide : \(err)\n", stderr)
+            exit(1)
+        }
         var a = [
             forSCP ? "-P" : "-p", "\(profile.port)",
-            "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "UserKnownHostsFile=\(HostKeyManager.openSSHKnownHostsPath)",
             "-o", "LogLevel=ERROR"
         ]
         if !profile.jumpHost.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -167,12 +171,12 @@ struct MacViseCLI {
     }
 
     static func runSSHExec(profile: SSHProfile, password: String?, command: String) -> Int32 {
-        let args = sshBaseArgs(profile: profile, forSCP: false) + ["\(profile.username)@\(profile.host)", command]
+        let args = sshBaseArgs(profile: profile, forSCP: false) + ["--", "\(profile.username)@\(profile.host)", command]
         return runWithPTY(binary: "/usr/bin/ssh", args: args, password: password)
     }
 
     static func runTransfer(profile: SSHProfile, password: String?, local: String, remote: String, isUpload: Bool) -> Int32 {
-        var args = ["-r"] + sshBaseArgs(profile: profile, forSCP: true)
+        var args = ["-r"] + sshBaseArgs(profile: profile, forSCP: true) + ["--"]
         if isUpload {
             args.append(contentsOf: [local, "\(profile.username)@\(profile.host):\(remote)"])
         } else {
@@ -182,7 +186,12 @@ struct MacViseCLI {
     }
 
     static func runRsync(profile: SSHProfile, localDir: String, remoteDir: String, deleteExtra: Bool, dryRun: Bool) -> Int32 {
-        var sshParts = ["/usr/bin/ssh", "-p", "\(profile.port)", "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null"]
+        if let err = SSHSecurityValidator.validateProfile(profile) {
+            fputs("❌ Profil invalide : \(err)\n", stderr)
+            exit(1)
+        }
+        let khEsc = "'" + HostKeyManager.openSSHKnownHostsPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        var sshParts = ["/usr/bin/ssh", "-p", "\(profile.port)", "-o", "StrictHostKeyChecking=accept-new", "-o", "UserKnownHostsFile=\(khEsc)"]
         if profile.authMethod == .publicKey {
             let keyPath = NSString(string: profile.keyPath).expandingTildeInPath
             sshParts.append(contentsOf: ["-i", keyPath])

@@ -479,7 +479,7 @@ public final class TerminalEmulator {
         let numericOnly = cleanParams.filter { $0.isNumber || $0 == ";" }
         let params: [Int] = numericOnly.isEmpty
             ? []
-            : numericOnly.split(separator: ";", omittingEmptySubsequences: false).map { Int($0) ?? 0 }
+            : numericOnly.split(separator: ";", omittingEmptySubsequences: false).map { min(65535, max(0, Int($0) ?? 0)) }
 
         func p(_ idx: Int, default def: Int) -> Int {
             guard idx < params.count, params[idx] != 0 else { return def }

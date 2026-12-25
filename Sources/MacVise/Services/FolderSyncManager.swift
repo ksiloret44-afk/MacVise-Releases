@@ -29,6 +29,8 @@ public final class FolderSyncManager: ObservableObject {
         host: String,
         port: Int,
         controlSocketPath: String?,
+        keyPath: String? = nil,
+        jumpHost: String? = nil,
         direction: SyncDirection,
         deleteExtra: Bool,
         dryRun: Bool
@@ -37,13 +39,23 @@ public final class FolderSyncManager: ObservableObject {
         let remoteSlash = ensureTrailingSlash(remoteDir)
         let remoteSpec = "\(user)@\(host):\(remoteSlash)"
 
+        let khEscaped = "'" + HostKeyManager.openSSHKnownHostsPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
         var sshParts = [
             "/usr/bin/ssh",
             "-p", "\(port)",
-            "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
+            "-o", "StrictHostKeyChecking=yes",
+            "-o", "UserKnownHostsFile=\(khEscaped)",
             "-o", "LogLevel=ERROR"
         ]
+        if let kp = keyPath, !kp.isEmpty {
+            let expanded = NSString(string: kp).expandingTildeInPath
+            let esc = "'" + expanded.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            sshParts.append(contentsOf: ["-i", esc])
+        }
+        if let jh = jumpHost, !jh.isEmpty {
+            let esc = "'" + jh.replacingOccurrences(of: "'", with: "'\\''") + "'"
+            sshParts.append(contentsOf: ["-J", esc])
+        }
         if let sock = controlSocketPath, !sock.isEmpty {
             let escaped = "'" + sock.replacingOccurrences(of: "'", with: "'\\''") + "'"
             sshParts.append(contentsOf: ["-S", escaped])
@@ -91,6 +103,8 @@ public final class FolderSyncManager: ObservableObject {
             host: cleanHost,
             port: profile.port,
             controlSocketPath: remoteFS.activeControlSocketPath,
+            keyPath: profile.authMethod == .publicKey ? profile.keyPath : nil,
+            jumpHost: profile.jumpHost.isEmpty ? nil : profile.jumpHost,
             direction: direction,
             deleteExtra: deleteExtraFiles,
             dryRun: dryRun

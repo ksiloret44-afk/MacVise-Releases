@@ -143,18 +143,59 @@ public final class ProfileStore: ObservableObject {
         }
     }
 
+    private static let keychainService = "fr.macvise.passwords"
+
     public func savePasswordToKeychain(profileId: UUID, password: String) {
-        vaultCache[profileId.uuidString] = password
-        persistVault()
+        let account = profileId.uuidString
+        let data = Data(password.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+        var add = query
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let status = SecItemAdd(add as CFDictionary, nil)
+        if status == errSecSuccess {
+            if vaultCache.removeValue(forKey: account) != nil {
+                persistVault()
+            }
+        } else {
+            vaultCache[account] = password
+            persistVault()
+        }
     }
 
     public func loadPasswordFromKeychain(profileId: UUID) -> String? {
-        return vaultCache[profileId.uuidString]
+        let account = profileId.uuidString
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecSuccess, let data = result as? Data, let str = String(data: data, encoding: .utf8) {
+            return str
+        }
+        return vaultCache[account]
     }
 
     public func deletePasswordFromKeychain(profileId: UUID) {
-        vaultCache.removeValue(forKey: profileId.uuidString)
-        persistVault()
+        let account = profileId.uuidString
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.keychainService,
+            kSecAttrAccount as String: account
+        ]
+        SecItemDelete(query as CFDictionary)
+        if vaultCache.removeValue(forKey: account) != nil {
+            persistVault()
+        }
     }
 
     // MARK: - Import / Export Profils (JSON & ~/.ssh/config)

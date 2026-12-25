@@ -1,5 +1,6 @@
 import Foundation
 
+@MainActor
 public protocol RemoteFileSystemProtocol: ObservableObject {
     var isConnected: Bool { get }
     var currentPath: String { get set }
