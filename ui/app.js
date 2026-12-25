@@ -25,7 +25,38 @@
   let settings = await api.getSettings();
   let profiles = await api.getProfiles();
   let editingProfileId = null;
+  let selectedProfileId = null;
   let selectedColorTag = 'cyan';
+
+  // Remplacement de window.prompt() (non supporté par Electron)
+  function showPromptModal(title, defaultValue = '') {
+    return new Promise((resolve) => {
+      const overlay = document.createElement('div');
+      overlay.className = 'modal-overlay';
+      overlay.style.zIndex = '9999';
+      overlay.innerHTML = `
+        <div class="modal-card" style="max-width:420px;width:90%">
+          <h3 style="margin:0 0 12px">${escapeHtml(title)}</h3>
+          <input type="text" class="prompt-input" style="width:100%;box-sizing:border-box;margin-bottom:14px" />
+          <div style="display:flex;justify-content:flex-end;gap:8px">
+            <button type="button" class="btn-secondary prompt-cancel">Annuler</button>
+            <button type="button" class="btn-primary prompt-ok">Valider</button>
+          </div>
+        </div>`;
+      const input = overlay.querySelector('.prompt-input');
+      input.value = defaultValue;
+      const done = (val) => { overlay.remove(); resolve(val); };
+      overlay.querySelector('.prompt-cancel').addEventListener('click', () => done(null));
+      overlay.querySelector('.prompt-ok').addEventListener('click', () => done(input.value));
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') done(input.value);
+        else if (e.key === 'Escape') done(null);
+      });
+      document.body.appendChild(overlay);
+      input.focus();
+      input.select();
+    });
+  }
 
   const homeDir = await api.getHomeDir();
   let localPath = homeDir;
@@ -55,7 +86,7 @@
   let versionClicks = 0;
 
   const ver = await api.getAppVersion();
-  $('versionBadge').textContent = `v${ver} · Rust 🦀`;
+  $('versionBadge').textContent = `v${ver} · Rust Beta`;
   updateSettingsVersionLabel();
 
   function updateSettingsVersionLabel() {
@@ -277,12 +308,7 @@
     $('btnUpdInstall').disabled = true;
     $('updProgressWrap').classList.remove('hidden');
     try {
-      const res = await api.installUpdate(pendingUpdate);
-      if (res && res.manual && res.path) {
-        alert(`✅ Mise à jour vérifiée (SHA-256) et téléchargée ici :\n${res.path}\n\nInstalle-la avec :\nsudo apt install "${res.path}"`);
-        $('updateModal').classList.add('hidden');
-        $('btnUpdInstall').disabled = false;
-      }
+      await api.installUpdate(pendingUpdate);
     } catch (err) {
       alert(err.message || String(err));
       $('btnUpdInstall').disabled = false;
@@ -486,6 +512,7 @@
         renderProfiles();
       }
       const res = await api.connect(p);
+      selectedProfileId = (res.profile && res.profile.id) || editingProfileId || null;
       remoteHome = res.homePath || '/';
       remotePath = remoteHome;
       $('connectedLabel').textContent = `${res.profile.name} — ${res.profile.username}@${res.profile.host}`;
@@ -573,7 +600,7 @@
     btnZip.addEventListener('click', async () => {
       closeCtxMenu();
       const defName = sel.length === 1 ? `${sel[0].name}.zip` : 'archive.zip';
-      const archiveName = prompt("Nom de l'archive ZIP :", defName);
+      const archiveName = await showPromptModal("Nom de l'archive ZIP :", defName);
       if (!archiveName || !archiveName.trim()) return;
       try {
         if (isRemote) {
@@ -750,8 +777,9 @@
     remoteDropZone.style.outline = 'none';
     const files = Array.from(e.dataTransfer.files || []);
     for (const f of files) {
-      if (f.path) {
-        try { await api.uploadPath(f.path, remotePath); } catch (err) { alert(err.message || String(err)); }
+      const fPath = (api.getFilePath ? api.getFilePath(f) : '') || f.path || '';
+      if (fPath) {
+        try { await api.uploadPath(fPath, remotePath); } catch (err) { alert(err.message || String(err)); }
       }
     }
     await refreshRemote();
@@ -782,13 +810,35 @@
   $('btnCloseSync').addEventListener('click', () => $('syncModal').classList.add('hidden'));
 
   async function runSync(dryRun) {
-    $('syncLog').textContent = dryRun ? 'Analyse des différences en cours…' : 'Synchronisation en cours…';
+    const localDirVal = $('syncLocalDir').value.trim();
+    const remoteDirVal = $('syncRemoteDir').value.trim();
+    const directionVal = $('syncDirection').value;
+    const deleteExtraVal = $('syncDeleteExtra').checked;
+    $('syncLog').textContent = dryRun ? 'Analyse des différences en cours…' : 'Vérification avant synchronisation…';
     try {
+      // C2 : avant toute exécution avec suppression, imposer une simulation + confirmation explicite du nombre de suppressions
+      if (!dryRun && deleteExtraVal) {
+        const sim = await api.syncFolders({
+          localDir: localDirVal,
+          remoteDir: remoteDirVal,
+          direction: directionVal,
+          deleteExtra: true,
+          dryRun: true
+        });
+        const delCount = (sim.actions || []).filter(a => a.op === 'delete').length;
+        if (delCount > 0) {
+          const ok = await confirm(`⚠️ ATTENTION : cette synchronisation va SUPPRIMER définitivement ${delCount} fichier(s) (${directionVal === 'upload' ? 'sur le serveur' : 'en local'}).\n\nConfirmer la suppression ?`);
+          if (!ok) {
+            $('syncLog').textContent = 'Synchronisation annulée par l’utilisateur.';
+            return;
+          }
+        }
+      }
       const res = await api.syncFolders({
-        localDir: $('syncLocalDir').value.trim(),
-        remoteDir: $('syncRemoteDir').value.trim(),
-        direction: $('syncDirection').value,
-        deleteExtra: $('syncDeleteExtra').checked,
+        localDir: localDirVal,
+        remoteDir: remoteDirVal,
+        direction: directionVal,
+        deleteExtra: deleteExtraVal,
         dryRun
       });
       if (!res.actions.length) {
@@ -806,27 +856,33 @@
   $('btnSyncExecute').addEventListener('click', () => runSync(false));
 
   $('btnRemoteMkdir').addEventListener('click', async () => {
-    const name = prompt('Nom du nouveau dossier distant :');
+    const name = await showPromptModal('Nom du nouveau dossier distant :');
     if (!name || !name.trim()) return;
-    const dest = (remotePath === '/' ? '' : remotePath.replace(/\/+$/, '')) + '/' + name.trim();
-    await api.mkdirRemote(dest);
-    await refreshRemote();
+    try {
+      const dest = (remotePath === '/' ? '' : remotePath.replace(/\/+$/, '')) + '/' + name.trim();
+      await api.mkdirRemote(dest);
+      await refreshRemote();
+    } catch (err) { alert(err.message || String(err)); }
   });
 
   $('btnRemoteRename').addEventListener('click', async () => {
     if (!selectedRemote) return alert('Sélectionnez un élément distant à renommer.');
-    const newName = prompt('Nouveau nom :', selectedRemote.name);
+    const newName = await showPromptModal('Nouveau nom :', selectedRemote.name);
     if (!newName || !newName.trim() || newName.trim() === selectedRemote.name) return;
-    const dest = (remotePath === '/' ? '' : remotePath.replace(/\/+$/, '')) + '/' + newName.trim();
-    await api.renameRemote(selectedRemote.path, dest);
-    await refreshRemote();
+    try {
+      const dest = (remotePath === '/' ? '' : remotePath.replace(/\/+$/, '')) + '/' + newName.trim();
+      await api.renameRemote(selectedRemote.path, dest);
+      await refreshRemote();
+    } catch (err) { alert(err.message || String(err)); }
   });
 
   $('btnRemoteDelete').addEventListener('click', async () => {
     if (!selectedRemote) return;
-    if (!confirm(`Supprimer « ${selectedRemote.name} » sur le serveur ?`)) return;
-    await api.deleteRemote(selectedRemote.path, selectedRemote.isDir);
-    await refreshRemote();
+    if (!(await confirm(`Supprimer « ${selectedRemote.name} » sur le serveur ?`))) return;
+    try {
+      await api.deleteRemote(selectedRemote.path, selectedRemote.isDir);
+      await refreshRemote();
+    } catch (err) { alert(err.message || String(err)); }
   });
 
   // MARK: - Terminal xterm.js + Snippets
@@ -880,9 +936,9 @@
   }
 
   $('btnAddSnippet').addEventListener('click', async () => {
-    const name = prompt('Nom du raccourci :');
+    const name = await showPromptModal('Nom du raccourci :');
     if (!name || !name.trim()) return;
-    const command = prompt('Commande SSH à exécuter :');
+    const command = await showPromptModal('Commande SSH à exécuter :');
     if (!command || !command.trim()) return;
     const updated = [...(settings.snippets || []), { name: name.trim(), command: command.trim() }];
     settings = await api.saveSettings({ snippets: updated });
@@ -970,7 +1026,27 @@
 
   function renderChatMessages() {
     const box = $('chatMessages');
+    const wasNearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 60;
+    const prevScroll = box.scrollTop;
     box.innerHTML = '';
+    if (!settings.chatEnabled) {
+      const wrap = document.createElement('div');
+      wrap.className = 'muted';
+      wrap.style.margin = 'auto';
+      wrap.style.textAlign = 'center';
+      wrap.innerHTML = '<p>Le chat serveur est désactivé par défaut (stockage partagé dans /tmp, non chiffré de bout en bout).</p>';
+      const btn = document.createElement('button');
+      btn.className = 'btn-primary';
+      btn.textContent = 'Activer le chat serveur';
+      btn.addEventListener('click', async () => {
+        if (api.setChatEnabled) await api.setChatEnabled(true);
+        settings.chatEnabled = true;
+        renderChatMessages();
+      });
+      wrap.appendChild(btn);
+      box.appendChild(wrap);
+      return;
+    }
     const filtered = chatMessages.filter(m => (m.room || 'general') === activeRoomId);
     if (!filtered.length) {
       box.innerHTML = '<div class="muted" style="margin:auto">Aucun message dans ce groupe pour le moment.</div>';
@@ -995,7 +1071,8 @@
       }
       box.appendChild(b);
     }
-    scrollChatBottom();
+    if (wasNearBottom) scrollChatBottom();
+    else box.scrollTop = prevScroll;
   }
 
   function scrollChatBottom() { const box = $('chatMessages'); box.scrollTop = box.scrollHeight; }
@@ -1294,15 +1371,25 @@
 
   // 4. Éditeur de Code Intégré avec Coloration Syntaxique + Ctrl+S
   let codeEditorRemotePath = '';
+  let codeEditorLoaded = false;
 
   function highlightCodeHTML(code) {
-    let html = escapeHtml(code);
-    html = html.replace(/(&quot;[^&]*?&quot;|'[^'\n]*?')/g, '<span class="hl-str">$1</span>');
-    html = html.replace(/(^|\s)(#[^\n]*)/g, '$1<span class="hl-cmt">$2</span>');
-    html = html.replace(/(\/\/[^\n]*)/g, '<span class="hl-cmt">$1</span>');
-    html = html.replace(/\b(function|return|if|else|for|while|const|let|var|class|import|export|async|await|try|catch|def|echo|true|false|null|RewriteEngine|RewriteCond|RewriteRule|Header|Options|server|location|proxy_pass)\b/g, '<span class="hl-kw">$1</span>');
-    html = html.replace(/\b(\d+(?:\.\d+)?)\b/g, '<span class="hl-num">$1</span>');
-    return html + '\n';
+    const tokenRe = /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/[^\n]*|#[^\n]*|\b(?:function|return|if|else|for|while|const|let|var|class|import|export|async|await|try|catch|def|echo|true|false|null|RewriteEngine|RewriteCond|RewriteRule|Header|Options|server|location|proxy_pass)\b|\b\d+(?:\.\d+)?\b)/g;
+    let out = '';
+    let last = 0;
+    let m;
+    while ((m = tokenRe.exec(code)) !== null) {
+      out += escapeHtml(code.slice(last, m.index));
+      const tok = m[0];
+      let cls = 'hl-kw';
+      if (tok.startsWith('"') || tok.startsWith("'")) cls = 'hl-str';
+      else if (tok.startsWith('//') || tok.startsWith('#')) cls = 'hl-cmt';
+      else if (/^\d/.test(tok)) cls = 'hl-num';
+      out += `<span class="${cls}">${escapeHtml(tok)}</span>`;
+      last = tokenRe.lastIndex;
+    }
+    out += escapeHtml(code.slice(last));
+    return out + '\n';
   }
 
   function syncCodeHighlight() {
@@ -1319,7 +1406,7 @@
   });
 
   async function saveCodeEditor() {
-    if (!codeEditorRemotePath) return;
+    if (!codeEditorRemotePath || !codeEditorLoaded) return;
     $('codeEditorStatus').textContent = 'Enregistrement…';
     try {
       await api.writeRemoteText(codeEditorRemotePath, $('codeEditorInput').value);
@@ -1331,7 +1418,10 @@
   }
 
   $('btnCodeEditorSave').addEventListener('click', saveCodeEditor);
-  $('btnCloseCodeEditor').addEventListener('click', () => $('codeEditorModal').classList.add('hidden'));
+  $('btnCloseCodeEditor').addEventListener('click', () => {
+    codeEditorLoaded = false;
+    $('codeEditorModal').classList.add('hidden');
+  });
   $('codeEditorInput').addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
       e.preventDefault();
@@ -1345,6 +1435,8 @@
       return;
     }
     codeEditorRemotePath = selectedRemote.path;
+    codeEditorLoaded = false;
+    $('btnCodeEditorSave').disabled = true;
     $('codeEditorTitle').textContent = `💻 ${selectedRemote.name}`;
     $('codeEditorPath').textContent = selectedRemote.path;
     $('codeEditorStatus').textContent = 'Chargement…';
@@ -1354,9 +1446,13 @@
     try {
       const res = await api.readRemoteText(selectedRemote.path);
       $('codeEditorInput').value = res.content || '';
+      codeEditorLoaded = true;
+      $('btnCodeEditorSave').disabled = false;
       syncCodeHighlight();
       $('codeEditorStatus').textContent = '';
     } catch (err) {
+      codeEditorLoaded = false;
+      $('btnCodeEditorSave').disabled = true;
       $('codeEditorStatus').textContent = '⚠️ ' + (err.message || err);
     }
   });

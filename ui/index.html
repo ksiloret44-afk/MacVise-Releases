@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MacVise Rust (Beta)</title>
   <link rel="icon" type="image/png" href="icon.png" />
-  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.min.css" />
+  <link rel="stylesheet" href="vendor/xterm.min.css" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
@@ -44,7 +44,7 @@
         <div class="login-card-head">
           <div>
             <h2 id="formTitle">Connexion SSH / SFTP</h2>
-            <p class="muted">Client SSH/SFTP sécurisé · Chiffrement natif Linux Secret Service</p>
+            <p class="muted">Client SSH/SFTP sécurisé · Chiffrement local AES-256-GCM</p>
           </div>
           <div class="color-dots" id="colorDots">
             <button type="button" class="cdot active" data-color="cyan" style="background:#38bdf8" title="Cyan"></button>
@@ -126,7 +126,7 @@
             </div>
             <label class="checkbox-row">
               <input id="fRemember" type="checkbox" checked />
-              <span>Mémoriser le mot de passe (chiffré Trousseau Linux)</span>
+              <span>Mémoriser le mot de passe (chiffré localement AES-256-GCM)</span>
             </label>
           </div>
         </div>
@@ -332,7 +332,7 @@
         <div class="chat-main">
           <div class="chat-header">
             <strong id="activeRoomTitle"># Général</strong>
-            <span class="muted">Chiffré de bout en bout via SSH · Compatible Mac, Windows &amp; Linux</span>
+            <span class="muted">Transport SSH · Stockage partagé /tmp (non chiffré E2E) · Compatible Mac, Windows &amp; Linux</span>
           </div>
           <div id="chatMessages" class="chat-messages"></div>
           <div class="chat-composer">
@@ -664,8 +664,8 @@
     </div>
   </div>
 
-  <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.min.js"></script>
+  <script src="vendor/xterm.min.js"></script>
+  <script src="vendor/xterm-addon-fit.min.js"></script>
   <script src="tauri-bridge.js"></script>
   <script src="i18n.js"></script>
   <script src="easter-eggs.js"></script>

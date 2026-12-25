@@ -67,6 +67,12 @@ fn keys_generate(state: State<AppState>, name: String, algorithm: String) -> Res
 }
 
 #[tauri::command]
+async fn keys_install(state: State<'_, AppState>, public_key: String) -> Result<Value, String> {
+    let eng = state.engine.lock().await;
+    eng.install_public_key(&public_key).await
+}
+
+#[tauri::command]
 async fn vault_export(app: AppHandle, state: State<'_, AppState>, passphrase: String) -> Result<Value, String> {
     let data = state.store.export_vault(&passphrase)?;
     let path = app
@@ -209,11 +215,31 @@ fn local_compress(dir: String, names: Vec<String>, archive_name: String) -> Resu
     if !clean.to_lowercase().ends_with(".zip") {
         clean.push_str(".zip");
     }
+    let safe_names: Vec<String> = names
+        .iter()
+        .filter_map(|n| Path::new(n).file_name().and_then(|s| s.to_str()).map(|s| format!("./{}", s)))
+        .collect();
+    if safe_names.is_empty() {
+        return Err("Aucun élément à compresser.".into());
+    }
+    let safe_arch = format!("./{}", clean);
+    #[cfg(target_os = "windows")]
+    let st = Command::new("tar")
+        .arg("-a")
+        .arg("-cf")
+        .arg(&safe_arch)
+        .arg("--")
+        .args(&safe_names)
+        .current_dir(&dir)
+        .status()
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "windows"))]
     let st = Command::new("zip")
         .arg("-r")
         .arg("-q")
-        .arg(&clean)
-        .args(&names)
+        .arg(&safe_arch)
+        .arg("--")
+        .args(&safe_names)
         .current_dir(&dir)
         .status()
         .map_err(|e| e.to_string())?;
@@ -225,18 +251,31 @@ fn local_compress(dir: String, names: Vec<String>, archive_name: String) -> Resu
 
 #[tauri::command]
 fn local_extract(dir: String, file_name: String) -> Result<bool, String> {
-    let st = if file_name.to_lowercase().ends_with(".zip") {
+    let base = Path::new(&file_name)
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or("Nom d'archive invalide.")?;
+    let safe_file = format!("./{}", base);
+    #[cfg(target_os = "windows")]
+    let st = Command::new("tar")
+        .args(["-xf", &safe_file])
+        .current_dir(&dir)
+        .status()
+        .map_err(|e| e.to_string())?;
+    #[cfg(not(target_os = "windows"))]
+    let st = if base.to_lowercase().ends_with(".zip") {
         Command::new("unzip")
-            .args(["-o", "-q", &file_name])
+            .args(["-o", "-q", "--", &safe_file])
             .current_dir(&dir)
             .status()
+            .map_err(|e| e.to_string())?
     } else {
         Command::new("tar")
-            .args(["-xf", &file_name])
+            .args(["-xf", &safe_file])
             .current_dir(&dir)
             .status()
-    }
-    .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+    };
     if !st.success() {
         return Err("Échec de l'extraction.".into());
     }
@@ -297,6 +336,9 @@ async fn sftp_delete(state: State<'_, AppState>, remote_path: String, is_dir: bo
 async fn sftp_read_text(state: State<'_, AppState>, remote_path: String) -> Result<Value, String> {
     let mut eng = state.engine.lock().await;
     let bytes = eng.read_remote_bytes(&remote_path).await?;
+    if bytes.contains(&0) {
+        return Err("Fichier binaire détecté : édition texte bloquée pour éviter toute corruption.".into());
+    }
     let name = Path::new(&remote_path)
         .file_name()
         .and_then(|s| s.to_str())
@@ -324,18 +366,15 @@ async fn sftp_preview(state: State<'_, AppState>, remote_path: String) -> Result
         .and_then(|s| s.to_str())
         .unwrap_or("file")
         .to_string();
-    let lower = name.to_lowercase();
-    if lower.ends_with(".png") || lower.ends_with(".jpg") || lower.ends_with(".jpeg") || lower.ends_with(".gif") || lower.ends_with(".webp") {
-        let mime = if lower.ends_with(".png") { "image/png" } else if lower.ends_with(".gif") { "image/gif" } else if lower.ends_with(".webp") { "image/webp" } else { "image/jpeg" };
-        return Ok(json!({ "kind": "image", "name": name, "dataUrl": format!("data:{};base64,{}", mime, B64.encode(&bytes)) }));
-    }
-    Ok(json!({ "kind": "text", "name": name, "content": String::from_utf8_lossy(&bytes).to_string() }))
+    let max_len = 128 * 1024;
+    let truncated = bytes.len() > max_len;
+    let slice = if truncated { &bytes[..max_len] } else { &bytes[..] };
+    let text = String::from_utf8_lossy(slice).to_string();
+    Ok(json!({ "text": text, "truncated": truncated, "name": name }))
 }
 
 #[tauri::command]
 async fn sftp_edit(app: AppHandle, state: State<'_, AppState>, remote_path: String) -> Result<bool, String> {
-    let mut eng = state.engine.lock().await;
-    let bytes = eng.read_remote_bytes(&remote_path).await?;
     let name = Path::new(&remote_path)
         .file_name()
         .and_then(|s| s.to_str())
@@ -343,7 +382,19 @@ async fn sftp_edit(app: AppHandle, state: State<'_, AppState>, remote_path: Stri
     if !is_safe_name(name) {
         return Err("Nom de fichier invalide.".into());
     }
-    let tmp = std::env::temp_dir().join(format!("macvise_edit_{}", name));
+    let ext = Path::new(name).extension().and_then(|s| s.to_str()).unwrap_or("").to_lowercase();
+    let blocked = [
+        "exe", "bat", "cmd", "com", "msi", "ps1", "vbs", "js", "jse", "wsf",
+        "scr", "sh", "bash", "zsh", "command", "app", "run", "bin", "dll", "so", "dylib", "jar"
+    ];
+    if blocked.contains(&ext.as_str()) {
+        return Err(format!("Ouverture externe bloquée par sécurité pour .{} — utilisez l'éditeur de code intégré.", ext));
+    }
+    let mut eng = state.engine.lock().await;
+    let bytes = eng.read_remote_bytes(&remote_path).await?;
+    let edit_dir = std::env::temp_dir().join(format!("macvise_edit_{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&edit_dir).map_err(|e| e.to_string())?;
+    let tmp = edit_dir.join(name);
     fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
     let _ = app.opener().open_path(tmp.display().to_string(), None::<&str>);
     Ok(true)
@@ -387,18 +438,18 @@ async fn term_resize(state: State<'_, AppState>, cols: u32, rows: u32) -> Result
 }
 
 #[tauri::command]
-async fn tunnel_start(state: State<'_, AppState>, cfg: Value) -> Result<Value, String> {
+async fn tunnel_start(state: State<'_, AppState>, cfg: Value) -> Result<Vec<Value>, String> {
     let mut eng = state.engine.lock().await;
     eng.start_tunnel(cfg).await
 }
 
 #[tauri::command]
-async fn tunnel_stop(state: State<'_, AppState>, id: String) -> Result<bool, String> {
+async fn tunnel_stop(state: State<'_, AppState>, id: String) -> Result<Vec<Value>, String> {
     let mut eng = state.engine.lock().await;
     if let Some(t) = eng.tunnels.remove(&id) {
         t.abort.abort();
     }
-    Ok(true)
+    Ok(eng.tunnels.values().map(|t| t.info.clone()).collect())
 }
 
 #[tauri::command]
@@ -425,6 +476,7 @@ fn main() {
             profiles_update_bookmarks,
             profiles_import_ssh_config,
             keys_generate,
+            keys_install,
             vault_export,
             vault_import,
             dialog_pick_key,

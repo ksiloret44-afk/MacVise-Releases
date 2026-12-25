@@ -22,7 +22,7 @@
     importSSHConfig: () => invoke('profiles_import_ssh_config'),
     importFileZilla: async () => ({ canceled: true, added: 0 }),
     generateSSHKey: (name, algorithm) => invoke('keys_generate', { name, algorithm }),
-    installPublicKey: async () => ({ ok: false }),
+    installPublicKey: (publicKey) => invoke('keys_install', { publicKey }),
     pickKeyFile: () => invoke('dialog_pick_key'),
     checkUpdate: () => invoke('app_check_update'),
     installUpdate: async () => false,
@@ -36,7 +36,10 @@
 
     connect: (profile) => invoke('ssh_connect', { profile }),
     disconnect: () => invoke('ssh_disconnect'),
-    listRemote: (remotePath) => invoke('sftp_list', { remotePath }),
+    listRemote: async (remotePath) => {
+      const res = await invoke('sftp_list', { remotePath });
+      return Array.isArray(res) ? res : (res && Array.isArray(res.items) ? res.items : []);
+    },
     uploadPath: (localPath, remoteDir) => invoke('sftp_upload', { localPath, remoteDir }),
     downloadPath: (remotePath, isDir, localDir) => invoke('sftp_download', { remotePath, isDir, localDir }),
     mkdirRemote: (remotePath) => invoke('sftp_mkdir', { remotePath }),
@@ -60,8 +63,9 @@
     stopTunnel: (id) => invoke('tunnel_stop', { id }),
     listTunnels: () => invoke('tunnel_list'),
 
-    sendChat: async () => ({ ok: true }),
-    createRoom: async () => ({ ok: true }),
+    sendChat: async () => { throw new Error('Le chat serveur n’est pas encore disponible dans la Bêta Rust.'); },
+    createRoom: async () => { throw new Error('Le chat serveur n’est pas encore disponible dans la Bêta Rust.'); },
+    setChatEnabled: async () => false,
 
     on: (channel, handler) => {
       let unlisten = null;

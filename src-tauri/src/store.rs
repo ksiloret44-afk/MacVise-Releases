@@ -325,8 +325,8 @@ impl MacViseStore {
     }
 
     pub fn export_vault(&self, passphrase: &str) -> Result<String, String> {
-        if passphrase.len() < 4 {
-            return Err("Phrase secrète trop courte (4 caractères min).".into());
+        if passphrase.len() < 12 {
+            return Err("Phrase secrète trop courte (12 caractères min).".into());
         }
         let mut plain_profiles = Vec::new();
         for mut p in self.read_raw_profiles() {
@@ -348,7 +348,7 @@ impl MacViseStore {
         rand::thread_rng().fill_bytes(&mut salt);
         rand::thread_rng().fill_bytes(&mut iv);
         let mut key = [0u8; 32];
-        pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), &salt, 100_000, &mut key);
+        pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), &salt, 600_000, &mut key);
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
         let ct = cipher
             .encrypt(Nonce::from_slice(&iv), payload.as_ref())
@@ -356,6 +356,7 @@ impl MacViseStore {
 
         serde_json::to_string_pretty(&json!({
             "format": "macvise-vault-v1",
+            "iterations": 600_000,
             "salt": B64.encode(salt),
             "iv": B64.encode(iv),
             "data": B64.encode(ct)
@@ -374,9 +375,10 @@ impl MacViseStore {
         let data = B64
             .decode(obj.get("data").and_then(|v| v.as_str()).unwrap_or(""))
             .map_err(|_| "Données invalides")?;
+        let iters = obj.get("iterations").and_then(|v| v.as_u64()).unwrap_or(100_000).max(10_000) as u32;
 
         let mut key = [0u8; 32];
-        pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), &salt, 100_000, &mut key);
+        pbkdf2_hmac::<Sha256>(passphrase.as_bytes(), &salt, iters, &mut key);
         let cipher = Aes256Gcm::new_from_slice(&key).map_err(|e| e.to_string())?;
         let pt = cipher
             .decrypt(Nonce::from_slice(&iv), data.as_ref())
@@ -487,6 +489,11 @@ impl MacViseStore {
         }
         let pub_path = format!("{}.pub", key_path.display());
         let pub_key = fs::read_to_string(&pub_path).unwrap_or_default().trim().to_string();
-        Ok(json!({ "privatePath": key_path.display().to_string(), "publicKey": pub_key }))
+        Ok(json!({
+            "success": true,
+            "privatePath": key_path.display().to_string(),
+            "publicKey": pub_key,
+            "message": format!("Clé {} générée avec succès !", if is_rsa { "RSA 4096" } else { "Ed25519" })
+        }))
     }
 }

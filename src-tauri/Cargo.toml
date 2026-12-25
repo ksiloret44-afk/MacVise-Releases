@@ -1,6 +1,6 @@
 [package]
 name = "macvise-rust"
-version = "3.0.0-beta.4"
+version = "3.0.0-beta.5"
 description = "MacVise Rust Beta — Client SSH, SFTP, FTPS & FTP natif 100% Rust (Tauri 2)"
 authors = ["MacVise"]
 edition = "2021"
@@ -19,6 +19,7 @@ russh = "0.66"
 russh-sftp = "4.0"
 suppaftp = { version = "13.1", default-features = false, features = ["tokio", "tokio-rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
 aes-gcm = "0.10"
 pbkdf2 = { version = "0.12", features = ["simple"] }
 hmac = "0.12"

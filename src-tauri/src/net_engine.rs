@@ -195,6 +195,15 @@ impl NetEngine {
         if host.is_empty() || username.is_empty() {
             return Err("Hôte et utilisateur requis.".into());
         }
+        let jump_host = profile
+            .get("jumpHost")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        if !jump_host.is_empty() {
+            return Err("Serveur rebond (Jump Host) non encore supporté dans la Bêta Rust — utilisez la version stable pour les bastions.".into());
+        }
 
         let mut secret = profile
             .get("password")
@@ -225,10 +234,15 @@ impl NetEngine {
                 let mut stream = AsyncRustlsFtpStream::connect(&addr)
                     .await
                     .map_err(|e| format!("Échec connexion FTPS : {}", e))?;
-                let tls_cfg = rustls::ClientConfig::builder()
-                    .dangerous()
-                    .with_custom_certificate_verifier(Arc::new(NoCertVerify))
-                    .with_no_client_auth();
+                let mut root_store = rustls::RootCertStore::empty();
+                root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+                let tls_cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+                    rustls::crypto::ring::default_provider(),
+                ))
+                .with_safe_default_protocol_versions()
+                .map_err(|e| format!("Config TLS invalide : {}", e))?
+                .with_root_certificates(root_store)
+                .with_no_client_auth();
                 let connector = AsyncRustlsConnector::from(suppaftp::tokio_rustls::TlsConnector::from(Arc::new(tls_cfg)));
                 stream = stream
                     .into_secure(connector, &host)
@@ -583,6 +597,12 @@ impl NetEngine {
 
     pub async fn upload_path(&mut self, local_path: &str, remote_dir: &str) -> Result<bool, String> {
         let lp = Path::new(local_path);
+        // H1 : ignorer les liens symboliques pour éviter toute exfiltration
+        if let Ok(meta) = fs::symlink_metadata(lp) {
+            if meta.file_type().is_symlink() {
+                return Ok(true);
+            }
+        }
         let name = lp
             .file_name()
             .and_then(|s| s.to_str())
@@ -685,8 +705,12 @@ impl NetEngine {
         Ok(true)
     }
 
-    pub async fn start_tunnel(&mut self, cfg: Value) -> Result<Value, String> {
+    pub async fn start_tunnel(&mut self, cfg: Value) -> Result<Vec<Value>, String> {
         let ssh = self.ssh.as_ref().ok_or("Tunnels SSH indisponibles en mode FTP.")?.clone();
+        let t_type = cfg["type"].as_str().unwrap_or("local");
+        if t_type != "local" {
+            return Err(format!("Le type de tunnel « {} » n'est pas encore supporté dans la Bêta Rust (seul le tunnel local -L est actif).", t_type));
+        }
         let local_port = cfg["localPort"].as_u64().unwrap_or(8080) as u16;
         let remote_host = cfg["remoteHost"].as_str().unwrap_or("127.0.0.1").to_string();
         let remote_port = cfg["remotePort"].as_u64().unwrap_or(80) as u16;
@@ -735,7 +759,27 @@ impl NetEngine {
                 abort: handle.abort_handle(),
             },
         );
-        Ok(info)
+        Ok(self.tunnels.values().map(|t| t.info.clone()).collect())
+    }
+
+    pub async fn install_public_key(&self, public_key: &str) -> Result<Value, String> {
+        if self.ssh.is_none() {
+            return Err("Connectez-vous d'abord en SSH à un serveur.".into());
+        }
+        let clean = public_key.trim();
+        if !clean.starts_with("ssh-") || clean.contains('\n') || clean.contains('\r') {
+            return Err("Clé publique SSH invalide.".into());
+        }
+        let quoted = sq(clean);
+        let cmd = format!(
+            "mkdir -p ~/.ssh && chmod 700 ~/.ssh && touch ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys && (grep -qxF {q} ~/.ssh/authorized_keys || printf '\\n%s\\n' {q} >> ~/.ssh/authorized_keys)",
+            q = quoted
+        );
+        let res = self.exec_command(&cmd).await?;
+        if res["code"].as_u64().unwrap_or(1) != 0 {
+            return Err(format!("Échec installation clé : {}", res["stderr"].as_str().unwrap_or("")));
+        }
+        Ok(json!({ "success": true }))
     }
 
     pub async fn fetch_telemetry(&self) -> Result<Value, String> {
@@ -745,53 +789,21 @@ impl NetEngine {
         let parts: Vec<&str> = line.split('\t').collect();
         let ram_parts: Vec<&str> = parts.get(2).copied().unwrap_or("—|0").split('|').collect();
         let disk_parts: Vec<&str> = parts.get(3).copied().unwrap_or("—|0").split('|').collect();
+        let ram_pct = ram_parts.get(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+        let disk_pct = disk_parts.get(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+        let cpu_load = parts.get(1).copied().unwrap_or("—");
         Ok(json!({
             "hostname": parts.first().copied().unwrap_or("Serveur"),
-            "load": parts.get(1).copied().unwrap_or("—"),
+            "cpuLoad": cpu_load,
+            "load": cpu_load,
             "ramText": ram_parts.first().copied().unwrap_or("—"),
-            "ramPct": ram_parts.get(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0),
+            "ramPercent": ram_pct,
+            "ramPct": ram_pct,
             "diskText": disk_parts.first().copied().unwrap_or("—"),
-            "diskPct": disk_parts.get(1).and_then(|s| s.parse::<u32>().ok()).unwrap_or(0),
+            "diskPercent": disk_pct,
+            "diskPct": disk_pct,
             "uptime": parts.get(4).copied().unwrap_or("—")
         }))
-    }
-}
-
-// Vérificateur TLS permissif pour FTPS (certificats auto-signés OVH/NAS)
-#[derive(Debug)]
-struct NoCertVerify;
-
-impl rustls::client::danger::ServerCertVerifier for NoCertVerify {
-    fn verify_server_cert(
-        &self,
-        _end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _intermediates: &[rustls::pki_types::CertificateDer<'_>],
-        _server_name: &rustls::pki_types::ServerName<'_>,
-        _ocsp_response: &[u8],
-        _now: rustls::pki_types::UnixTime,
-    ) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-    fn verify_tls12_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-    fn verify_tls13_signature(
-        &self,
-        _message: &[u8],
-        _cert: &rustls::pki_types::CertificateDer<'_>,
-        _dss: &rustls::DigitallySignedStruct,
-    ) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
-            .signature_verification_algorithms
-            .supported_schemes()
     }
 }
 
